@@ -22,8 +22,14 @@ export interface HalfeertjiesState {
   turnResolved?: boolean;
 }
 
+export interface HalfeertjiesPlayerInput {
+  id: string;
+  username: string;
+  avatar_url: string;
+}
+
 export const HalfeertjiesEngine = {
-  createInitialState: (players: any[]): HalfeertjiesState => {
+  createInitialState: (players: HalfeertjiesPlayerInput[]): HalfeertjiesState => {
     const randomTargetScore = Math.floor(Math.random() * (49 - 35 + 1)) + 35;
 
     const targets: HalfeertjiesState['targets'] = [
@@ -81,21 +87,15 @@ export const HalfeertjiesEngine = {
     return false; 
   },
 
-  handleThrow: (state: HalfeertjiesState, dart: Dart): HalfeertjiesState => {
-    if (state.phase !== 'PLAY' || state.isFinished || state.turnResolved || state.dartsThrown.length >= 3) {
-      return state;
-    }
-    
+  resolveTurn: (state: HalfeertjiesState): HalfeertjiesState => {
+    if (state.phase !== 'PLAY' || state.isFinished || state.turnResolved) return state;
+
     const newState = { ...state, players: state.players.map(p => ({ ...p })) };
     const currentPlayer = newState.players[newState.currentTurnIndex];
-
-    const currentDarts = [...newState.dartsThrown, dart];
-    newState.dartsThrown = currentDarts;
-    if (currentDarts.length < 3) {
-      return newState;
-    }
-
     const currentTarget = newState.targets[newState.roundIndex];
+    if (!currentPlayer || !currentTarget) return newState;
+
+    const currentDarts = newState.dartsThrown;
     let turnTotal = 0;
     let hasHit = false;
 
@@ -124,19 +124,42 @@ export const HalfeertjiesEngine = {
     return newState;
   },
 
+  handleThrow: (state: HalfeertjiesState, dart: Dart): HalfeertjiesState => {
+    if (state.phase !== 'PLAY' || state.isFinished || state.turnResolved || state.dartsThrown.length >= 3) {
+      return state;
+    }
+
+    const newState = { ...state, players: state.players.map(p => ({ ...p })) };
+    const currentDarts = [...newState.dartsThrown, dart];
+    newState.dartsThrown = currentDarts;
+    if (currentDarts.length < 3) {
+      return newState;
+    }
+
+    return HalfeertjiesEngine.resolveTurn(newState);
+  },
+
   endTurn: (state: HalfeertjiesState): HalfeertjiesState => {
     if (state.phase !== 'PLAY' || state.isFinished) return state;
-    const newState = { ...state, players: state.players.map(p => ({ ...p })) };
+
+    const resolved = !state.turnResolved && state.dartsThrown.length > 0
+      ? HalfeertjiesEngine.resolveTurn(state)
+      : state;
+
+    const newState = { ...resolved, players: resolved.players.map(p => ({ ...p })) };
     newState.dartsThrown = [];
     newState.turnResolved = false;
 
     const nextIdx = (newState.currentTurnIndex + 1) % newState.players.length;
     if (nextIdx === 0) {
-      newState.roundIndex++;
-      if (newState.roundIndex >= newState.targets.length) {
+      const nextRound = newState.roundIndex + 1;
+      if (nextRound >= newState.targets.length) {
+        newState.roundIndex = newState.targets.length - 1;
         newState.phase = 'FINISHED';
         newState.isFinished = true;
-        newState.winnerId = [...newState.players].sort((a, b) => b.score - a.score)[0].id;
+        newState.winnerId = [...newState.players].sort((a, b) => b.score - a.score)[0]?.id ?? null;
+      } else {
+        newState.roundIndex = nextRound;
       }
     }
     newState.currentTurnIndex = nextIdx;

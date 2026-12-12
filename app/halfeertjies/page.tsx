@@ -1,19 +1,19 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { HalfeertjiesEngine, type HalfeertjiesState } from '@/lib/engines/halfeertjies';
+import React, { useState, useRef, useCallback } from 'react';
+import { HalfeertjiesEngine, type HalfeertjiesPlayerInput, type HalfeertjiesState } from '@/lib/engines/halfeertjies';
 import { ArcadeService } from '@/lib/services/arcadeService';
 import { MatchService } from '@/lib/services/matchService';
 import { StatsService } from '@/lib/services/statsService';
 import { SoundService } from '@/lib/services/soundService';
 import { GifService } from '@/lib/services/gifService';
 import { SquadSelect } from '@/components/SquadSelect';
-import { ArcadeLogo } from '@/components/ArcadeLogo';
 import { GameInfo } from '@/components/GameInfo';
 import { ArcadeNumpad } from '@/components/ArcadeNumpad';
 import { VisualDartboard } from '@/components/VisualDartboard';
 import { VisitDartsBar } from '@/components/VisitDartsBar';
 import { ReactionOverlay } from '@/components/ReactionOverlay';
+import { NewRecordModal } from '@/components/NewRecordModal';
 import { GooierRoulette } from '@/components/GooierRoulette';
 import { AutodartsStatusBadge } from '@/components/AutodartsStatusBadge';
 import { useAutodarts } from '@/lib/hooks/useAutodarts';
@@ -26,51 +26,83 @@ export default function HalfeertjiesPage() {
   const [gameState, setGameState] = useState<HalfeertjiesState | null>(null);
   const [showSquadSelect, setShowSquadSelect] = useState(true);
   const [reactionUrl, setReactionUrl] = useState<string | null>(null);
-  const [selectedSquad, setSelectedSquad] = useState<any[]>([]);
+  const [recordData, setRecordData] = useState<{ type: string; value: number; name: string } | null>(null);
+  const [selectedSquad, setSelectedSquad] = useState<HalfeertjiesPlayerInput[]>([]);
   const [isPadExpanded, setIsPadExpanded] = useState(false);
   const [history, setHistory] = useState<HalfeertjiesState[]>([]);
+  const gameStateRef = useRef<HalfeertjiesState | null>(null);
+  const matchIdRef = useRef<string | null>(null);
   const router = useRouter();
 
-  const handleStartGame = async (selectedPlayers: any[]) => {
+  const syncGameState = useCallback((next: HalfeertjiesState | null) => {
+    gameStateRef.current = next;
+    setGameState(next);
+  }, []);
+
+  const handleStartGame = async (selectedPlayers: HalfeertjiesPlayerInput[]) => {
     setShowSquadSelect(false);
     setSelectedSquad(selectedPlayers);
+    setHistory([]);
+    setReactionUrl(null);
+    setRecordData(null);
     try {
-      const playerIds = selectedPlayers.map(p => p.id);
+      const cleaned = selectedPlayers.map(p => ({
+        id: String(p.id),
+        username: String(p.username),
+        avatar_url: String(p.avatar_url),
+      }));
+      const playerIds = cleaned.map(p => p.id);
       const id = await ArcadeService.createMultiplayerMatch('ARCADE_HALFEERTJIES', playerIds);
-      const initialState = HalfeertjiesEngine.createInitialState(selectedPlayers);
+      const initialState = HalfeertjiesEngine.createInitialState(cleaned);
+      matchIdRef.current = id;
       setMatchId(id);
-      setGameState(initialState);
+      syncGameState(initialState);
       await ArcadeService.saveGameState(id, initialState);
-    } catch (err) { console.error(err); }
+    } catch (err) {
+      console.error(err);
+    }
   };
 
-  const handleRouletteComplete = async (winnerId: string) => {
-    if (!gameState || !matchId) return;
-    const nextState = HalfeertjiesEngine.startMatch(gameState, winnerId);
-    setGameState(nextState);
-    await ArcadeService.saveGameState(matchId, nextState);
-  };
+  const handleRouletteComplete = useCallback(async (winnerId: string) => {
+    const current = gameStateRef.current;
+    const activeMatchId = matchIdRef.current;
+    if (!current || !activeMatchId) return;
+    const nextState = HalfeertjiesEngine.startMatch(current, winnerId);
+    syncGameState(nextState);
+    await ArcadeService.saveGameState(activeMatchId, nextState);
+  }, [syncGameState]);
 
   const advanceTurn = async () => {
-    if (!gameState || !matchId || gameState.phase !== 'PLAY' || gameState.isFinished) return;
-    setHistory((prev) => [...prev.slice(-29), gameState]);
-    const nextState = HalfeertjiesEngine.endTurn(gameState);
+    const current = gameStateRef.current;
+    const activeMatchId = matchIdRef.current;
+    if (!current || !activeMatchId || current.phase !== 'PLAY' || current.isFinished) return;
+
+    setHistory((prev) => [...prev.slice(-29), current]);
+    const nextState = HalfeertjiesEngine.endTurn(current);
+    syncGameState(nextState);
+    void ArcadeService.saveGameState(activeMatchId, nextState);
 
     if (nextState.phase === 'FINISHED' && nextState.winnerId) {
-      SoundService.play('win');
-      setReactionUrl(GifService.getRandomGifUrl('WINNER'));
-      await MatchService.finishMatch(matchId, nextState.winnerId);
-      await StatsService.updateRecord(
-        'ARCADE_HALFEERTJIES',
-        'HIGHEST_SCORE',
-        nextState.winnerId,
-        nextState.players.find((p) => p.id === nextState.winnerId)!.score,
-        matchId
-      );
+      const winner = nextState.players.find((p) => p.id === nextState.winnerId);
+      await MatchService.finishMatch(activeMatchId, nextState.winnerId);
+      const wasBroken = winner
+        ? await StatsService.updateRecord(
+            'ARCADE_HALFEERTJIES',
+            'HIGHEST_SCORE',
+            nextState.winnerId,
+            winner.score,
+            activeMatchId
+          )
+        : false;
+      if (wasBroken && winner) {
+        SoundService.play('record');
+        setReactionUrl(GifService.getRandomGifUrl('RECORD'));
+        setRecordData({ type: 'HIGHEST_SCORE', value: winner.score, name: winner.username });
+      } else {
+        SoundService.play('win');
+        setReactionUrl(GifService.getRandomGifUrl('WINNER'));
+      }
     }
-
-    setGameState(nextState);
-    void ArcadeService.saveGameState(matchId, nextState);
   };
 
   const {
@@ -85,56 +117,83 @@ export default function HalfeertjiesPage() {
   });
 
   const handleUndo = () => {
-    if (history.length === 0 || !matchId) return;
+    const activeMatchId = matchIdRef.current;
+    if (history.length === 0 || !activeMatchId) return;
     cancelTurnHold();
     const prevSnap = history[history.length - 1];
     setHistory((prev) => prev.slice(0, -1));
-    setGameState(prevSnap);
+    syncGameState(prevSnap);
     setReactionUrl(null);
-    void ArcadeService.saveGameState(matchId, prevSnap);
+    setRecordData(null);
+    void ArcadeService.saveGameState(activeMatchId, prevSnap);
   };
 
   const handleEndTurn = () => {
-    if (!gameState || !matchId || gameState.phase !== 'PLAY' || gameState.isFinished) return;
+    const current = gameStateRef.current;
+    const activeMatchId = matchIdRef.current;
+    if (!current || !activeMatchId || current.phase !== 'PLAY' || current.isFinished) return;
     advanceImmediately();
   };
 
   const handleHit = async (score: number, multiplier: number, label: string) => {
-    if (!gameState || !matchId || gameState.phase !== 'PLAY' || isHoldingRef.current || gameState.turnResolved || gameState.dartsThrown.length >= 3) return;
-    setHistory((prev) => [...prev.slice(-29), gameState]);
-    
-    const currentPlayerIdx = gameState.currentTurnIndex;
-    const oldScore = gameState.players[currentPlayerIdx].score;
-    const currentTarget = gameState.targets[gameState.roundIndex];
-    
-    const nextState = HalfeertjiesEngine.handleThrow(gameState, { score, multiplier, raw: label });
+    const current = gameStateRef.current;
+    const activeMatchId = matchIdRef.current;
+    if (
+      !current ||
+      !activeMatchId ||
+      current.phase !== 'PLAY' ||
+      current.isFinished ||
+      isHoldingRef.current ||
+      current.turnResolved ||
+      current.dartsThrown.length >= 3
+    ) {
+      return;
+    }
+
+    setHistory((prev) => [...prev.slice(-29), current]);
+
+    const currentPlayerIdx = current.currentTurnIndex;
+    const oldScore = current.players[currentPlayerIdx].score;
+    const currentTarget = current.targets[current.roundIndex];
+
+    const nextState = HalfeertjiesEngine.handleThrow(current, { score, multiplier, raw: label });
+    syncGameState(nextState);
 
     if (nextState.turnResolved) {
       const updatedPlayer = nextState.players[currentPlayerIdx];
       if (updatedPlayer.score < oldScore) {
         SoundService.play('bust');
         setReactionUrl(GifService.getRandomGifUrl('BUST'));
-      } else if (['TARGET_SCORE', 'ANY_TRIPLE', 'ANY_DOUBLE', 'BULL'].includes(String(currentTarget.type))) {
+      } else if (currentTarget && ['TARGET_SCORE', 'ANY_TRIPLE', 'ANY_DOUBLE', 'BULL'].includes(String(currentTarget.type))) {
         SoundService.play('180');
         setReactionUrl(GifService.getRandomGifUrl('BOOM'));
       }
       markTurnComplete();
     }
 
-    setGameState(nextState);
-    await ArcadeService.saveGameState(matchId, nextState);
+    await ArcadeService.saveGameState(activeMatchId, nextState);
   };
 
   useAutodarts({
-    enabled: !!matchId && gameState?.phase === 'PLAY' && !gameState?.isFinished,
+    enabled: !gameState?.isFinished,
     matchId: matchId || undefined,
     onThrow: (dart) => {
-      if (!isHoldingRef.current && (!gameState || (!gameState.turnResolved && gameState.dartsThrown.length < 3))) {
+      const current = gameStateRef.current;
+      if (
+        current &&
+        matchIdRef.current &&
+        current.phase === 'PLAY' &&
+        !current.isFinished &&
+        !isHoldingRef.current &&
+        !current.turnResolved &&
+        current.dartsThrown.length < 3
+      ) {
         void handleHit(dart.score, dart.multiplier, dart.raw);
       }
     },
     onTakeout: () => {
-      if (gameState && gameState.dartsThrown.length > 0 && !gameState.isFinished) {
+      const current = gameStateRef.current;
+      if (current && current.phase === 'PLAY' && current.dartsThrown.length > 0 && !current.isFinished) {
         requestTakeoutAdvance();
       }
     },
@@ -155,12 +214,24 @@ export default function HalfeertjiesPage() {
     return <GooierRoulette players={gameState.players} onComplete={handleRouletteComplete} />;
   }
 
-  const currentPlayer = gameState.players[gameState.currentTurnIndex];
-  const currentTarget = gameState.targets[gameState.roundIndex];
+  const currentPlayer = gameState.players[gameState.currentTurnIndex] ?? gameState.players[0];
+  const currentTarget =
+    gameState.targets[gameState.roundIndex] ?? gameState.targets[gameState.targets.length - 1];
   const currentVisitSum = gameState.dartsThrown.reduce((s, d) => s + (d.score * d.multiplier), 0);
-  const remainingForExact = (currentTarget.type === 'TARGET_SCORE' && currentTarget.value) 
-    ? currentTarget.value - currentVisitSum 
+  const remainingForExact = (currentTarget.type === 'TARGET_SCORE' && currentTarget.value)
+    ? currentTarget.value - currentVisitSum
     : null;
+  const pendingTargetPoints = gameState.turnResolved
+    ? 0
+    : currentTarget.type === 'TARGET_SCORE'
+    ? (remainingForExact === 0 ? currentVisitSum : 0)
+    : gameState.dartsThrown.reduce(
+        (sum, d) => (HalfeertjiesEngine.validateHit(currentTarget, d) ? sum + d.score * d.multiplier : sum),
+        0
+      );
+
+  const standings = [...gameState.players].sort((a, b) => b.score - a.score);
+  const winner = gameState.players.find((p) => p.id === gameState.winnerId) ?? standings[0];
 
   const getVisualHighlight = () => {
     if (currentTarget.type === 'TARGET_SCORE') return null;
@@ -179,29 +250,43 @@ export default function HalfeertjiesPage() {
         <AutodartsStatusBadge />
       </div>
 
-      <div className="w-full flex gap-2 overflow-x-auto no-scrollbar py-4 px-10 border-b border-white/5 bg-white/5 shrink-0">
+      <div className="w-full flex gap-2 overflow-x-auto no-scrollbar py-3 px-10 border-b border-white/5 bg-white/5 shrink-0">
         {gameState.targets.map((t, i) => (
           <div key={i} className={`flex-shrink-0 px-5 py-2 rounded-xl border-2 font-black italic text-[10px] transition-all duration-500 ${
-            i === gameState.roundIndex ? 'bg-yellow-500 border-white scale-110 text-black shadow-lg' : 'opacity-30 border-slate-800'
+            !gameState.isFinished && i === gameState.roundIndex
+              ? 'bg-yellow-500 border-white scale-110 text-black shadow-lg'
+              : gameState.isFinished || i < gameState.roundIndex
+              ? 'opacity-40 border-yellow-500/30 text-yellow-300'
+              : 'opacity-30 border-slate-800'
           }`}>{t.label}</div>
         ))}
       </div>
 
-      <div className="flex-grow flex flex-col items-center justify-center p-3 gap-2 overflow-hidden relative">
-        <div className={`grid gap-3 w-full max-w-7xl mb-1 transition-all duration-700 ${isPadExpanded ? 'scale-95 opacity-60' : 'scale-100'} ${gameState.players.length <= 2 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'}`}>
-            {gameState.players.map((p, idx) => (
-            <div key={p.id} className={`p-3 rounded-[1.75rem] border-4 transition-all duration-500 ${
-                idx === gameState.currentTurnIndex && gameState.phase === 'PLAY' ? 'border-yellow-500 bg-yellow-500/5 shadow-2xl scale-105' : 'border-slate-900 opacity-40'
-            }`}>
-                <div className="flex items-center gap-3">
-                <img src={p.avatar_url} className="w-12 h-12 rounded-full border-2 border-white/20 object-cover bg-black shadow-lg" alt="" />
-                <div>
-                    <p className="text-[10px] font-black text-yellow-500 leading-none mb-1">{p.username}</p>
-                    <p className="text-3xl font-black tabular-nums tracking-tighter">{p.score}</p>
+      <div className="flex-grow min-h-0 flex flex-col items-center justify-between p-3 gap-2 overflow-hidden relative">
+        <div className={`grid gap-3 w-full max-w-7xl shrink-0 transition-all duration-700 ${isPadExpanded ? 'scale-95 opacity-60' : 'scale-100'} ${gameState.players.length <= 2 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'}`}>
+            {gameState.players.map((p, idx) => {
+              const isActive = idx === gameState.currentTurnIndex && gameState.phase === 'PLAY';
+              return (
+                <div key={p.id} className={`p-3 rounded-[1.75rem] border-4 transition-all duration-500 ${
+                    isActive ? 'border-yellow-500 bg-yellow-500/5 shadow-2xl scale-[1.02]' : 'border-slate-900 opacity-40'
+                }`}>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <img src={p.avatar_url} className="w-12 h-12 rounded-full border-2 border-white/20 object-cover bg-black shadow-lg" alt="" />
+                        <div>
+                            <p className="text-[10px] font-black text-yellow-500 leading-none mb-1">{p.username}</p>
+                            <p className="text-3xl font-black tabular-nums tracking-tighter">{p.score}</p>
+                        </div>
+                      </div>
+                      {isActive && pendingTargetPoints > 0 && (
+                        <span className="px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-sm font-black tabular-nums">
+                          +{pendingTargetPoints}
+                        </span>
+                      )}
+                    </div>
                 </div>
-                </div>
-            </div>
-            ))}
+              );
+            })}
         </div>
 
         <VisitDartsBar
@@ -218,8 +303,8 @@ export default function HalfeertjiesPage() {
             <div
               className={`transition-all duration-500 flex items-center justify-center shrink-0 ${
                 isPadExpanded
-                  ? 'h-[min(36vh,340px)] w-[min(36vh,340px)]'
-                  : 'h-[min(48vh,480px)] w-[min(48vh,480px)]'
+                  ? 'h-[min(34vh,300px)] w-[min(34vh,300px)]'
+                  : 'h-[min(45vh,440px)] w-[min(45vh,440px)]'
               }`}
             >
                 <VisualDartboard lastDarts={gameState.dartsThrown} highlight={getVisualHighlight()} />
@@ -241,7 +326,7 @@ export default function HalfeertjiesPage() {
         </div>
       </div>
 
-      {!gameState.winnerId && (
+      {!gameState.isFinished && (
         <div className="w-full flex justify-center z-30">
           <ArcadeNumpad 
             activeGooierName={currentPlayer.username}
@@ -258,7 +343,54 @@ export default function HalfeertjiesPage() {
         </div>
       )}
 
+      {gameState.isFinished && winner && (
+        <div className="fixed inset-0 z-[1000] bg-black/95 flex items-center justify-center p-6 animate-in zoom-in">
+          <div className="relative bg-[#0a0a1a] border-4 border-yellow-500 p-10 rounded-[3rem] max-w-2xl w-full text-center shadow-2xl">
+            <p className="text-xs font-black text-yellow-400 uppercase tracking-[0.4em] mb-2">Halfeertjies Complete</p>
+            <h2 className="text-6xl md:text-7xl font-black italic text-yellow-500 uppercase mb-6 tracking-tighter">WINNER!</h2>
+            <img
+              src={winner.avatar_url}
+              className="w-32 h-32 rounded-full border-4 border-yellow-400 mx-auto mb-4 object-cover bg-black shadow-2xl"
+              alt={winner.username}
+            />
+            <p className="text-4xl font-black text-white uppercase italic mb-2">{winner.username}</p>
+            <p className="text-5xl font-black text-yellow-400 tabular-nums mb-6">{winner.score} PTS</p>
+
+            {standings.length > 1 && (
+              <div className="bg-black/50 border border-white/10 rounded-2xl p-4 mb-8 space-y-2 text-left">
+                {standings.map((p, idx) => (
+                  <div key={p.id} className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-white/5">
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-black text-yellow-500 w-5">#{idx + 1}</span>
+                      <img src={p.avatar_url} className="w-8 h-8 rounded-full object-cover bg-black" alt="" />
+                      <span className="font-black uppercase text-sm">{p.username}</span>
+                    </div>
+                    <span className="font-black text-lg tabular-nums text-yellow-300">{p.score}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-4">
+              <button
+                onClick={() => handleStartGame(selectedSquad.length > 0 ? selectedSquad : gameState.players)}
+                className="bg-yellow-500 text-black py-4 rounded-2xl font-black text-xl hover:bg-yellow-400 transition uppercase italic"
+              >
+                REMATCH
+              </button>
+              <button
+                onClick={() => router.push('/')}
+                className="bg-slate-900 text-white border border-slate-700 py-4 rounded-2xl font-black text-xl hover:bg-red-600 transition uppercase italic"
+              >
+                LOBBY
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ReactionOverlay url={reactionUrl} onFinished={() => setReactionUrl(null)} />
+      <NewRecordModal show={!!recordData} type={recordData?.type || 'HIGHEST_SCORE'} value={recordData?.value || 0} playerName={recordData?.name || ''} />
     </main>
   );
 }

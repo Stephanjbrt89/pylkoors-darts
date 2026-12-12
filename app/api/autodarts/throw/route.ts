@@ -98,6 +98,7 @@ export async function POST(req: NextRequest) {
         boardId,
         matchId: body.matchId,
         playerIndex: body.playerIndex,
+        dartsRemoved: Boolean(body.dartsRemoved),
         timestamp: Date.now(),
       };
       autodartsBus.dispatch(takeoutEvent, boardId);

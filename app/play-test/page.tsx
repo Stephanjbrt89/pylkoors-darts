@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useRef } from 'react';
 import { X01Engine } from '@/lib/engines/x01';
 import { MatchService } from '@/lib/services/matchService';
 import { StatsService } from '@/lib/services/statsService';
@@ -8,7 +8,6 @@ import { SoundService } from '@/lib/services/soundService';
 import { GifService } from '@/lib/services/gifService';
 import { VisualDartboard } from '@/components/VisualDartboard';
 import { VisitDartsBar } from '@/components/VisitDartsBar';
-import { X01ScoreSidebar } from '@/components/X01ScoreSidebar';
 import { ArcadeNumpad } from '@/components/ArcadeNumpad';
 import { ReactionOverlay } from '@/components/ReactionOverlay';
 import { NewRecordModal } from '@/components/NewRecordModal';
@@ -21,9 +20,15 @@ import { Dart } from '@/types/schema';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
+interface X01Player {
+  id: string;
+  username: string;
+  avatar_url: string;
+}
+
 export default function X01PlayTest() {
   const [matchId, setMatchId] = useState<string | null>(null);
-  const [activePlayers, setActivePlayers] = useState<any[]>([]);
+  const [activePlayers, setActivePlayers] = useState<X01Player[]>([]);
   const [currentTurnIndex, setCurrentTurnIndex] = useState(0);
   const [scores, setScores] = useState<Record<string, number>>({});
   const [dartsThrown, setDartsThrown] = useState<Dart[]>([]);
@@ -32,9 +37,9 @@ export default function X01PlayTest() {
   const [showTargetSelect, setShowTargetSelect] = useState(false);
   const [targetScore, setTargetScore] = useState<number>(501);
   const [reactionUrl, setReactionUrl] = useState<string | null>(null);
-  const [recordData, setRecordData] = useState<any>(null);
+  const [recordData, setRecordData] = useState<{ type: string; value: number; name: string } | null>(null);
   const [isShaking, setIsShaking] = useState(false);
-  const [isBustedTurn, setIsBustedTurn] = useState(false);
+  const [, setIsBustedTurn] = useState(false);
   const [playerStats, setPlayerStats] = useState<Record<string, { totalScored: number, dartCount: number }>>({});
   const [history, setHistory] = useState<Array<{
     currentTurnIndex: number;
@@ -49,19 +54,35 @@ export default function X01PlayTest() {
   const [isPadExpanded, setIsPadExpanded] = useState(false);
 
   const hasActiveVisitRef = useRef(false);
+  const matchIdRef = useRef<string | null>(null);
+  const activePlayersRef = useRef<X01Player[]>([]);
+  const currentTurnIndexRef = useRef(0);
+  const scoresRef = useRef<Record<string, number>>({});
+  const dartsThrownRef = useRef<Dart[]>([]);
+  const playerStatsRef = useRef<Record<string, { totalScored: number; dartCount: number }>>({});
+  const isWinRef = useRef(false);
+  const isBustedTurnRef = useRef(false);
   const router = useRouter();
 
   const advanceTurn = () => {
-    if (!matchId || isWin || activePlayers.length === 0) return;
-    if (!hasActiveVisitRef.current && dartsThrown.length === 0) return;
+    const activeMatchId = matchIdRef.current;
+    const players = activePlayersRef.current;
+    const turnIdx = currentTurnIndexRef.current;
+    const visitDarts = dartsThrownRef.current;
+    if (!activeMatchId || isWinRef.current || players.length === 0) return;
+    if (!hasActiveVisitRef.current && visitDarts.length === 0) return;
     hasActiveVisitRef.current = false;
-    const currentPlayer = activePlayers[currentTurnIndex];
-    if (dartsThrown.length > 0 && currentPlayer) {
-      void MatchService.saveVisit(matchId, currentPlayer.id, dartsThrown, isBustedTurn);
+    const currentPlayer = players[turnIdx];
+    if (visitDarts.length > 0 && currentPlayer) {
+      void MatchService.saveVisit(activeMatchId, currentPlayer.id, visitDarts, isBustedTurnRef.current);
     }
+    const nextIdx = (turnIdx + 1) % players.length;
+    dartsThrownRef.current = [];
+    isBustedTurnRef.current = false;
+    currentTurnIndexRef.current = nextIdx;
     setDartsThrown([]);
     setIsBustedTurn(false);
-    setCurrentTurnIndex((prev) => (prev + 1) % activePlayers.length);
+    setCurrentTurnIndex(nextIdx);
   };
 
   const {
@@ -77,14 +98,14 @@ export default function X01PlayTest() {
     setHistory((prev) => [
       ...prev.slice(-29),
       {
-        currentTurnIndex,
-        scores: { ...scores },
-        dartsThrown: [...dartsThrown],
+        currentTurnIndex: currentTurnIndexRef.current,
+        scores: { ...scoresRef.current },
+        dartsThrown: [...dartsThrownRef.current],
         playerStats: Object.fromEntries(
-          Object.entries(playerStats).map(([k, v]) => [k, { ...v }])
+          Object.entries(playerStatsRef.current).map(([k, v]) => [k, { ...v }])
         ),
-        isWin,
-        isBustedTurn,
+        isWin: isWinRef.current,
+        isBustedTurn: isBustedTurnRef.current,
       },
     ]);
   };
@@ -95,6 +116,13 @@ export default function X01PlayTest() {
 
     const prevSnapshot = history[history.length - 1];
     hasActiveVisitRef.current = prevSnapshot.dartsThrown.length > 0;
+    currentTurnIndexRef.current = prevSnapshot.currentTurnIndex;
+    scoresRef.current = prevSnapshot.scores;
+    dartsThrownRef.current = prevSnapshot.dartsThrown;
+    playerStatsRef.current = prevSnapshot.playerStats;
+    isWinRef.current = prevSnapshot.isWin;
+    isBustedTurnRef.current = prevSnapshot.isBustedTurn;
+
     setHistory((prev) => prev.slice(0, -1));
     setCurrentTurnIndex(prevSnapshot.currentTurnIndex);
     setScores(prevSnapshot.scores);
@@ -107,7 +135,7 @@ export default function X01PlayTest() {
   };
 
   const endTurnManually = () => {
-    if (!matchId || isWin || activePlayers.length === 0) return;
+    if (!matchIdRef.current || isWinRef.current || activePlayersRef.current.length === 0) return;
     pushHistory();
     advanceImmediately();
   };
@@ -117,18 +145,19 @@ export default function X01PlayTest() {
     enabled: !isWin,
     matchId: matchId || undefined,
     onThrow: (dart) => {
-      if (matchId && !isWin && !isHoldingRef.current && dartsThrown.length < 3) {
+      if (matchIdRef.current && !isWinRef.current && !isHoldingRef.current && dartsThrownRef.current.length < 3) {
         void handleThrow(dart.score, dart.multiplier, dart.raw);
       }
     },
     onTakeout: () => {
-      if (matchId && !isWin && hasActiveVisitRef.current && dartsThrown.length > 0) {
+      if (matchIdRef.current && !isWinRef.current && hasActiveVisitRef.current && dartsThrownRef.current.length > 0) {
         requestTakeoutAdvance();
       }
     },
   });
 
-  const handleSquadConfirmed = (players: any[]) => {
+  const handleSquadConfirmed = (players: X01Player[]) => {
+    activePlayersRef.current = players;
     setActivePlayers(players);
     setShowSquadSelect(false);
     setShowTargetSelect(true);
@@ -139,14 +168,27 @@ export default function X01PlayTest() {
     setShowTargetSelect(false);
     const initialScores: Record<string, number> = {};
     const initialStats: Record<string, { totalScored: number, dartCount: number }> = {};
-    activePlayers.forEach(p => { 
+    activePlayersRef.current.forEach(p => { 
       initialScores[p.id] = selectedTarget; 
       initialStats[p.id] = { totalScored: 0, dartCount: 0 };
     });
+    scoresRef.current = initialScores;
+    playerStatsRef.current = initialStats;
+    dartsThrownRef.current = [];
+    currentTurnIndexRef.current = 0;
+    isWinRef.current = false;
+    isBustedTurnRef.current = false;
+    hasActiveVisitRef.current = false;
+
     setScores(initialScores);
     setPlayerStats(initialStats);
+    setDartsThrown([]);
+    setCurrentTurnIndex(0);
+    setIsWin(false);
+    setIsBustedTurn(false);
     try {
-      const id = await MatchService.createMatch(activePlayers[0].id);
+      const id = await MatchService.createMatch(activePlayersRef.current[0].id);
+      matchIdRef.current = id;
       setMatchId(id);
     } catch (err) { console.error(err); }
   };
@@ -158,36 +200,46 @@ export default function X01PlayTest() {
   };
 
   const handleThrow = async (score: number, multiplier: number, label: string) => {
-    if (!matchId || isWin || isHoldingRef.current || dartsThrown.length >= 3) return;
-    const currentPlayer = activePlayers[currentTurnIndex];
+    const activeMatchId = matchIdRef.current;
+    const currentDarts = dartsThrownRef.current;
+    if (!activeMatchId || isWinRef.current || isHoldingRef.current || currentDarts.length >= 3) return;
+    const currentPlayer = activePlayersRef.current[currentTurnIndexRef.current];
     if (!currentPlayer) return;
 
     pushHistory();
     hasActiveVisitRef.current = true;
 
-    const currentScore = scores[currentPlayer.id];
+    const currentScore = scoresRef.current[currentPlayer.id];
     const dart: Dart = { score, multiplier, raw: label };
     const willWin = X01Engine.checkWin(currentScore, dart, true);
     const willBust = X01Engine.checkBust(currentScore, dart, true);
-    const newDarts = [...dartsThrown, dart];
-    const priorVisitPoints = dartsThrown.reduce((s, d) => s + (d.score * d.multiplier), 0);
+    const newDarts = [...currentDarts, dart];
+    const priorVisitPoints = currentDarts.reduce((s, d) => s + (d.score * d.multiplier), 0);
 
     if (willWin) {
       cancelTurnHold();
       hasActiveVisitRef.current = false;
+      isWinRef.current = true;
+      dartsThrownRef.current = newDarts;
+      const nextScores = { ...scoresRef.current, [currentPlayer.id]: 0 };
+      const prevStat = playerStatsRef.current[currentPlayer.id] || { totalScored: 0, dartCount: 0 };
+      const nextStats = {
+        ...playerStatsRef.current,
+        [currentPlayer.id]: {
+          totalScored: prevStat.totalScored + (score * multiplier),
+          dartCount: prevStat.dartCount + 1,
+        },
+      };
+      scoresRef.current = nextScores;
+      playerStatsRef.current = nextStats;
+
       setIsWin(true);
       setDartsThrown(newDarts);
-      setScores(prev => ({ ...prev, [currentPlayer.id]: 0 }));
-      setPlayerStats(prev => ({
-        ...prev,
-        [currentPlayer.id]: {
-          totalScored: prev[currentPlayer.id].totalScored + (score * multiplier),
-          dartCount: prev[currentPlayer.id].dartCount + 1
-        }
-      }));
-      const totalDarts = (playerStats[currentPlayer.id]?.dartCount || 0) + 1;
-      void MatchService.saveVisit(matchId, currentPlayer.id, newDarts, false);
-      const wasRecord = await StatsService.updateRecord(`X01_${targetScore}`, 'FEWEST_DARTS', currentPlayer.id, totalDarts, matchId);
+      setScores(nextScores);
+      setPlayerStats(nextStats);
+      const totalDarts = nextStats[currentPlayer.id].dartCount;
+      void MatchService.saveVisit(activeMatchId, currentPlayer.id, newDarts, false);
+      const wasRecord = await StatsService.updateRecord(`X01_${targetScore}`, 'FEWEST_DARTS', currentPlayer.id, totalDarts, activeMatchId);
       if (wasRecord) {
         SoundService.play('record');
         triggerHype('RECORD');
@@ -196,31 +248,45 @@ export default function X01PlayTest() {
         SoundService.play('win');
         setReactionUrl(GifService.getRandomGifUrl('WINNER'));
       }
-      await MatchService.finishMatch(matchId, currentPlayer.id);
+      await MatchService.finishMatch(activeMatchId, currentPlayer.id);
     } else if (willBust) {
+      isBustedTurnRef.current = true;
+      dartsThrownRef.current = newDarts;
+      const nextScores = { ...scoresRef.current, [currentPlayer.id]: currentScore + priorVisitPoints };
+      const prevStat = playerStatsRef.current[currentPlayer.id] || { totalScored: 0, dartCount: 0 };
+      const nextStats = {
+        ...playerStatsRef.current,
+        [currentPlayer.id]: {
+          totalScored: Math.max(0, prevStat.totalScored - priorVisitPoints),
+          dartCount: prevStat.dartCount + 1,
+        },
+      };
+      scoresRef.current = nextScores;
+      playerStatsRef.current = nextStats;
+
       setIsBustedTurn(true);
       setDartsThrown(newDarts);
-      // Revert any points scored earlier in this busted visit
-      setScores(prev => ({ ...prev, [currentPlayer.id]: currentScore + priorVisitPoints }));
-      setPlayerStats(prev => ({
-        ...prev,
-        [currentPlayer.id]: {
-          totalScored: Math.max(0, prev[currentPlayer.id].totalScored - priorVisitPoints),
-          dartCount: prev[currentPlayer.id].dartCount + 1
-        }
-      }));
+      setScores(nextScores);
+      setPlayerStats(nextStats);
       SoundService.play('bust');
       setReactionUrl(GifService.getRandomGifUrl('BUST'));
       markTurnComplete();
     } else {
-      setPlayerStats(prev => ({
-        ...prev,
+      const prevStat = playerStatsRef.current[currentPlayer.id] || { totalScored: 0, dartCount: 0 };
+      const nextStats = {
+        ...playerStatsRef.current,
         [currentPlayer.id]: {
-          totalScored: prev[currentPlayer.id].totalScored + (score * multiplier),
-          dartCount: prev[currentPlayer.id].dartCount + 1
-        }
-      }));
-      setScores(prev => ({ ...prev, [currentPlayer.id]: prev[currentPlayer.id] - (score * multiplier) }));
+          totalScored: prevStat.totalScored + (score * multiplier),
+          dartCount: prevStat.dartCount + 1,
+        },
+      };
+      const nextScores = { ...scoresRef.current, [currentPlayer.id]: currentScore - (score * multiplier) };
+      playerStatsRef.current = nextStats;
+      scoresRef.current = nextScores;
+      dartsThrownRef.current = newDarts;
+
+      setPlayerStats(nextStats);
+      setScores(nextScores);
       setDartsThrown(newDarts);
       if (newDarts.length === 3) {
         if (newDarts.reduce((s, d) => s + (d.score * d.multiplier), 0) === 180) {
@@ -340,7 +406,7 @@ export default function X01PlayTest() {
       )}
 
       <ReactionOverlay url={reactionUrl} onFinished={() => setReactionUrl(null)} />
-      <NewRecordModal show={!!recordData} type={recordData?.type} value={recordData?.value} playerName={recordData?.name} />
+      <NewRecordModal show={!!recordData} type={recordData?.type || 'FEWEST_DARTS'} value={recordData?.value || 0} playerName={recordData?.name || ''} />
 
       {isWin && (
           <div className="fixed inset-0 z-[1000] bg-black/95 flex flex-col items-center justify-center p-6 animate-in zoom-in">

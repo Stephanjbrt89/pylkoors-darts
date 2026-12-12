@@ -33,6 +33,7 @@ export interface AutodartsTakeoutPayload {
   boardId?: string;
   matchId?: string;
   playerIndex?: number;
+  dartsRemoved?: boolean;
   timestamp?: number;
 }
 

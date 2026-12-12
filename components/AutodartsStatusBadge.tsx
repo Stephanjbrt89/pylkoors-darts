@@ -12,6 +12,7 @@ export function AutodartsStatusBadge() {
     realtimeStatus,
     sseConnected,
     lastError,
+    bridgeUpdateNeeded,
     lastThrow,
     lastEventTime,
     activeBoardId,
@@ -36,8 +37,8 @@ WEBHOOK_SECRET = os.getenv("AUTODARTS_WEBHOOK_SECRET", "")
 AUTODARTS_WS = os.getenv("AUTODARTS_WS", "ws://127.0.0.1:3180/api/events")
 
 sent_throw_count = 0
-in_takeout = False
-had_throws = False
+max_throws_seen = 0
+pulling_darts = False
 
 def post_event(payload):
     payload["boardId"] = BOARD_ID
@@ -51,7 +52,7 @@ def post_event(payload):
         print(f"[BRIDGE] POST error: {e}", flush=True)
 
 def on_message(ws, raw):
-    global sent_throw_count, in_takeout, had_throws
+    global sent_throw_count, max_throws_seen, pulling_darts
     try:
         msg = json.loads(raw)
     except Exception:
@@ -61,37 +62,48 @@ def on_message(ws, raw):
     data = msg.get("data") or {}
     status = str(data.get("status", ""))
     event = str(data.get("event", ""))
-    throws = data.get("throws") or []
+    raw_throws = data.get("throws")
+    if not isinstance(raw_throws, list):
+        return
+    throws = raw_throws
 
-    # 1. Only fire TAKEOUT once all darts have actually been removed from the board
+    # 1. Only fire TAKEOUT once all darts are removed AND Autodarts exited Takeout
     if len(throws) == 0:
-        if had_throws or sent_throw_count > 0:
+        still_taking_out = (
+            status == "Takeout"
+            and "finished" not in event.lower()
+            and "reset" not in event.lower()
+        )
+        if still_taking_out:
+            return
+        if max_throws_seen > 0 or sent_throw_count > 0:
             sent_throw_count = 0
-            had_throws = False
-            in_takeout = False
-            post_event({"type": "TAKEOUT"})
+            max_throws_seen = 0
+            pulling_darts = False
+            post_event({"type": "TAKEOUT", "dartsRemoved": True})
         else:
-            in_takeout = False
+            pulling_darts = False
         return
 
-    # 2. Send newly detected throws first (including dart 3 if Autodarts enters Takeout on the same frame)
-    if not in_takeout:
-        if len(throws) < sent_throw_count:
-            sent_throw_count = len(throws)
-        while sent_throw_count < len(throws):
+    # 2. Lock against phantom throws once darts start being pulled from the board
+    if len(throws) < max_throws_seen:
+        pulling_darts = True
+    max_throws_seen = max(max_throws_seen, len(throws))
+
+    # 3. Always send newly detected throws up to 3 (even if status==Takeout arrived before dart 3)
+    if not pulling_darts:
+        while sent_throw_count < min(len(throws), 3):
             t = throws[sent_throw_count]
             seg = t.get("segment")
             seg_name = seg.get("name") if isinstance(seg, dict) else (t.get("segmentName") or seg or "MISS")
             sent_throw_count += 1
-            had_throws = True
             post_event({
                 "segment": str(seg_name),
-                "dartIndex": min(sent_throw_count, 3),
+                "dartIndex": sent_throw_count,
                 "coords": t.get("coords"),
             })
-
-    # 3. Lock against phantom throws while physically pulling darts during Takeout
-    in_takeout = (status == "Takeout" or "Takeout" in event)
+        if sent_throw_count >= 3:
+            pulling_darts = True
 
 while True:
     try:
@@ -151,8 +163,13 @@ while True:
           ></span>
         </span>
         <span className="font-bold text-[11px] text-slate-300 group-hover:text-cyan-400 transition-colors uppercase tracking-wider">
-          Autodarts {isConnected ? 'Live' : 'Bridge'}
+          {bridgeUpdateNeeded ? 'Update Pi Bridge' : `Autodarts ${isConnected ? 'Live' : 'Bridge'}`}
         </span>
+        {bridgeUpdateNeeded && (
+          <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[10px] border border-amber-400/50 animate-pulse">
+            !
+          </span>
+        )}
         {lastThrow && (
           <span className="ml-1 px-1.5 py-0.5 rounded bg-cyan-950/80 text-cyan-300 font-mono text-[10px] border border-cyan-500/30">
             {lastThrow.raw}
@@ -225,6 +242,17 @@ while True:
                   </div>
                 )}
               </div>
+
+              {bridgeUpdateNeeded && (
+                <div className="p-3.5 rounded-2xl bg-amber-500/15 border border-amber-400/50 text-amber-200 text-xs leading-relaxed">
+                  <p className="font-black uppercase tracking-wider text-amber-300 mb-1">
+                    Older ~/bridge.py Detected on Raspberry Pi
+                  </p>
+                  <p>
+                    Your Pi script is dropping the 3rd dart and sending Takeout too early. Copy the updated script below into <code className="font-mono text-amber-100">~/bridge.py</code> on your Raspberry Pi and restart it so all 3 darts register and turns only advance after darts are pulled.
+                  </p>
+                </div>
+              )}
 
               {/* Target Webhook Endpoint */}
               <div>

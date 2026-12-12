@@ -25,6 +25,7 @@ interface ManagerState {
   realtimeConnected: boolean;
   realtimeStatus: string;
   lastError: string | null;
+  bridgeUpdateNeeded: boolean;
 }
 
 type Subscriber = {
@@ -36,6 +37,7 @@ interface BoardManager {
   boardId: string;
   subscribers: Set<Subscriber>;
   seenEvents: string[];
+  lastThrowAt: number | null;
   state: ManagerState;
   eventSource: EventSource | null;
   reconnectTimeout: ReturnType<typeof setTimeout> | null;
@@ -57,15 +59,19 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
     return existing;
   }
 
+  let notifyStateRef: (patch: Partial<ManagerState>) => void = () => {};
+
   const manager: BoardManager = {
     boardId,
     subscribers: new Set(),
     seenEvents: [],
+    lastThrowAt: null,
     state: {
       sseConnected: false,
       realtimeConnected: false,
       realtimeStatus: 'CONNECTING',
       lastError: null,
+      bridgeUpdateNeeded: false,
     },
     eventSource: null,
     reconnectTimeout: null,
@@ -76,6 +82,20 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
         if (manager.seenEvents.includes(data.eventId)) return;
         manager.seenEvents = [...manager.seenEvents.slice(-99), data.eventId];
       }
+
+      if (data.type === 'THROW') {
+        manager.lastThrowAt = Date.now();
+      } else if (data.type === 'TAKEOUT') {
+        if (data.dartsRemoved) {
+          if (manager.state.bridgeUpdateNeeded) {
+            notifyStateRef({ bridgeUpdateNeeded: false });
+          }
+        } else if (manager.lastThrowAt && Date.now() - manager.lastThrowAt < 2000) {
+          notifyStateRef({ bridgeUpdateNeeded: true });
+          return;
+        }
+      }
+
       manager.subscribers.forEach((sub) => {
         try {
           sub.onEvent(data);
@@ -102,6 +122,7 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
     manager.state = { ...manager.state, ...patch };
     manager.subscribers.forEach((sub) => sub.onState(manager.state));
   };
+  notifyStateRef = notifyState;
 
   function connectSSE() {
     if (!boardManagers.has(boardId)) return;
@@ -187,6 +208,7 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
     realtimeConnected: false,
     realtimeStatus: 'CONNECTING',
     lastError: null,
+    bridgeUpdateNeeded: false,
   });
   const [lastThrow, setLastThrow] = useState<Dart | null>(null);
   const [lastEventTime, setLastEventTime] = useState<number | null>(null);
@@ -294,6 +316,7 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: 'TAKEOUT',
+          dartsRemoved: true,
           boardId,
           matchId: matchIdRef.current,
         }),
@@ -314,6 +337,7 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
     realtimeConnected: transportState.realtimeConnected,
     realtimeStatus: transportState.realtimeStatus,
     lastError: transportState.lastError,
+    bridgeUpdateNeeded: transportState.bridgeUpdateNeeded,
     lastThrow,
     lastEventTime,
     activeBoardId,

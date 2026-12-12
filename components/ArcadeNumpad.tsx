@@ -172,63 +172,74 @@ export const ArcadeNumpad = ({
       }`} 
       style={{ borderColor: color, height: isExpanded ? 'auto' : '55px' }}
     >
-      {/* TOGGLE HANDLE */}
-      <div onClick={() => setIsExpanded(!isExpanded)} className="w-full flex items-center justify-between cursor-pointer py-3 gap-2">
-        <div className="flex gap-1.5 items-center">
-          {[0, 1, 2].map((i) => {
-            const dart = lastDarts[i];
-            const hasDart = i < dartsThrownCount || Boolean(dart);
-            return (
-              <div
-                key={i}
-                className={`h-5 min-w-[20px] ${dart ? 'px-1.5' : 'w-5'} rounded-full flex items-center justify-center border transition-all ${
-                  dartsStatus[i] === 'hit'
-                    ? 'bg-emerald-500 border-emerald-300 text-black shadow-[0_0_8px_rgba(16,185,129,0.6)]'
-                    : dartsStatus[i] === 'miss'
-                    ? 'bg-red-600 border-red-400 text-white shadow-[0_0_8px_rgba(220,38,38,0.6)]'
-                    : hasDart
-                    ? 'bg-cyan-400 border-cyan-200 text-black shadow-[0_0_8px_rgba(34,211,238,0.6)]'
-                    : 'bg-white/5 border-white/20 text-white/30'
-                }`}
-              >
-                {dart ? (
-                  <span className="text-[9px] font-black font-mono leading-none">{dart.raw}</span>
-                ) : (
-                  hasDart && <span className="w-2 h-2 rounded-full bg-black" />
-                )}
-              </div>
-            );
-          })}
-        </div>
-        <div className="flex flex-col items-center min-w-0">
-          <div className={`w-10 h-1 rounded-full mb-0.5 ${isExpanded ? 'bg-white/10' : 'bg-white animate-pulse'}`} />
-          <p className="text-[9px] font-black uppercase text-cyan-400 tracking-widest truncate max-w-[140px]">{activeGooierName}</p>
-        </div>
+      {/* HEADER BAR: Dedicated Toggle Handle + Independent Action Buttons */}
+      <div className="w-full flex items-center justify-between py-2 gap-2">
+        <button
+          type="button"
+          onClick={() => setIsExpanded((prev) => !prev)}
+          aria-label={isExpanded ? 'Collapse numpad' : 'Expand numpad'}
+          className="flex-1 flex items-center justify-between cursor-pointer py-1 pr-2 gap-2 text-left min-w-0"
+        >
+          <div className="flex gap-1.5 items-center">
+            {[0, 1, 2].map((i) => {
+              const dart = lastDarts[i];
+              const hasDart = i < dartsThrownCount || Boolean(dart);
+              return (
+                <div
+                  key={i}
+                  className={`h-5 min-w-[20px] ${dart ? 'px-1.5' : 'w-5'} rounded-full flex items-center justify-center border transition-all ${
+                    dartsStatus[i] === 'hit'
+                      ? 'bg-emerald-500 border-emerald-300 text-black shadow-[0_0_8px_rgba(16,185,129,0.6)]'
+                      : dartsStatus[i] === 'miss'
+                      ? 'bg-red-600 border-red-400 text-white shadow-[0_0_8px_rgba(220,38,38,0.6)]'
+                      : hasDart
+                      ? 'bg-cyan-400 border-cyan-200 text-black shadow-[0_0_8px_rgba(34,211,238,0.6)]'
+                      : 'bg-white/5 border-white/20 text-white/30'
+                  }`}
+                >
+                  {dart ? (
+                    <span className="text-[9px] font-black font-mono leading-none">{dart.raw}</span>
+                  ) : (
+                    hasDart && <span className="w-2 h-2 rounded-full bg-black" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex flex-col items-center min-w-0 mx-auto">
+            <div className={`w-10 h-1 rounded-full mb-0.5 ${isExpanded ? 'bg-white/20' : 'bg-white animate-pulse'}`} />
+            <p className="text-[9px] font-black uppercase text-cyan-400 tracking-widest truncate max-w-[140px]">{activeGooierName}</p>
+          </div>
+        </button>
+
         <div className="flex items-center gap-1.5 shrink-0">
           {onUndo && (
             <button
+              type="button"
               onClick={handleUndoClick}
               disabled={!canUndo}
               title="Undo previous dart (U)"
-              className={`flex items-center gap-1 text-[8px] font-black uppercase px-2 py-1 rounded border transition-all ${
+              className={`flex items-center gap-1 text-[10px] font-black uppercase px-3 py-1.5 rounded-lg border transition-all ${
                 canUndo
                   ? 'text-amber-300 border-amber-500/50 bg-amber-500/15 hover:bg-amber-500/30 active:scale-95'
                   : 'text-white/20 border-white/5 cursor-not-allowed'
               }`}
             >
-              <RotateCcw className="w-2.5 h-2.5" />
+              <RotateCcw className="w-3 h-3" />
               UNDO
             </button>
           )}
           <button
+            type="button"
             onClick={(e) => {
               e.stopPropagation();
+              setPendingNum('');
               onEndTurn();
             }}
-            className={`text-[8px] font-black uppercase px-2.5 py-1 rounded border transition-all ${
+            className={`text-[10px] font-black uppercase px-3.5 py-1.5 rounded-lg border transition-all cursor-pointer ${
               awaitingTakeout || dartsThrownCount >= 3
-                ? 'text-emerald-200 border-emerald-400/70 bg-emerald-500/25 animate-pulse shadow-[0_0_12px_rgba(16,185,129,0.4)]'
-                : 'text-white/40 hover:text-white border-white/10'
+                ? 'text-emerald-200 border-emerald-400/70 bg-emerald-500/25 hover:bg-emerald-500/35 animate-pulse shadow-[0_0_12px_rgba(16,185,129,0.4)] active:scale-95'
+                : 'text-white/70 hover:text-white border-white/15 hover:bg-white/10 active:scale-95'
             }`}
           >
             {awaitingTakeout || dartsThrownCount >= 3 ? 'NEXT' : 'END'}
