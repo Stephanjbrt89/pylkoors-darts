@@ -157,8 +157,22 @@ export default function BrandySpecialPage() {
   if (!gameState) return null;
 
   const currentPlayer = gameState.players[gameState.currentTurnIndex];
-  const mlNeeded = 500 - currentPlayer.currentGlassMl;
-  const assistTarget = mlNeeded <= 100 && mlNeeded > 0 ? `HIT S${mlNeeded / 10} TO CAP` : null;
+  const targetMl = gameState.targetMl || 500;
+  const mlNeeded = Math.max(0, targetMl - currentPlayer.currentGlassMl);
+  const ptsNeeded = mlNeeded / 10;
+  const ptsNeededLabel = Number.isInteger(ptsNeeded) ? String(ptsNeeded) : ptsNeeded.toFixed(1);
+  const getCapCallout = (neededMl: number): string | null => {
+    if (neededMl <= 0 || neededMl % 10 !== 0) return null;
+    const pts = neededMl / 10;
+    if (pts <= 20) return `HIT S${pts} TO CAP`;
+    if (pts === 25) return 'HIT SBULL TO CAP';
+    if (pts === 50) return 'HIT BULL TO CAP';
+    if (pts <= 40 && pts % 2 === 0) return `HIT D${pts / 2} TO CAP`;
+    if (pts <= 60 && pts % 3 === 0) return `HIT T${pts / 3} TO CAP`;
+    return null;
+  };
+  const assistTarget = getCapCallout(mlNeeded);
+  const tickMarks = [100, 200, 300, 400].filter((ml) => ml < targetMl);
 
   return (
     <main className="h-screen w-full grid grid-rows-[60px_1fr_min-content] bg-[#050201] text-white overflow-hidden relative transition-all duration-500">
@@ -166,7 +180,12 @@ export default function BrandySpecialPage() {
       {/* 1. HUD HEADER */}
       <div className="w-full flex justify-between items-center px-10 py-2 bg-black/40 border-b border-amber-900/20 z-20 shrink-0">
         <Link href="/" className="bg-slate-900 border border-slate-700 px-6 py-2 rounded-full text-[10px] font-black uppercase hover:bg-red-600 transition">BACK TO BAR</Link>
-        <h1 className="text-xl font-black italic tracking-[0.3em] uppercase text-amber-500">Brandy Special</h1>
+        <div className="flex flex-col items-center leading-none">
+          <h1 className="text-xl font-black italic tracking-[0.3em] uppercase text-amber-500">Brandy Special</h1>
+          <span className="text-[10px] font-black uppercase tracking-[0.25em] text-amber-200/70 mt-1">
+            {targetMl}ML MAX PER GLASS &bull; 1 PT = 10ML
+          </span>
+        </div>
         <AutodartsStatusBadge />
       </div>
 
@@ -180,7 +199,7 @@ export default function BrandySpecialPage() {
                         <img src={p.avatar_url} className="w-12 h-12 rounded-full object-cover bg-black border-2 border-white/10" alt="" />
                         <div>
                             <p className="text-[10px] font-black uppercase text-amber-600 leading-none mb-1">{p.username}</p>
-                            <p className="text-3xl font-black tabular-nums leading-none">{p.completedGlasses} / 4</p>
+                            <p className="text-3xl font-black tabular-nums leading-none">{p.completedGlasses} / {gameState.totalGlasses}</p>
                         </div>
                     </div>
                 ))}
@@ -195,26 +214,102 @@ export default function BrandySpecialPage() {
               compact
             />
 
-            <div className="grid grid-cols-4 gap-12 w-full max-w-5xl px-10">
-                {[...Array(4)].map((_, i) => {
+            <div className="grid grid-cols-4 gap-12 w-full max-w-5xl px-10 pt-5">
+                {[...Array(gameState.totalGlasses)].map((_, i) => {
                     const isCompleted = currentPlayer.completedGlasses > i;
                     const isActive = currentPlayer.completedGlasses === i;
-                    const fillPercent = isActive ? (currentPlayer.currentGlassMl / 500) * 100 : 0;
+                    const fillPercent = isCompleted ? 100 : isActive ? Math.min(100, (currentPlayer.currentGlassMl / targetMl) * 100) : 0;
+                    const isNearFull = isActive && mlNeeded <= 100 && mlNeeded > 0;
                     return (
                         <div key={i} className="flex flex-col items-center">
-                            <div className={`relative w-full aspect-[1/2.5] transition-all duration-700 flex flex-col justify-end ${isCompleted ? 'scale-105' : isActive ? 'scale-110' : 'opacity-20 grayscale'}`}>
-                                <div className="absolute inset-0 border-x-4 border-b-8 border-white/20 rounded-b-[2.5rem] z-20 pointer-events-none shadow-inner" />
-                                <div className="absolute bottom-0 left-0 w-full rounded-b-[2rem] transition-all duration-1000 bg-gradient-to-t from-[#150902] via-[#2b1704] to-[#422409]" style={{ height: isCompleted ? '95%' : `${Math.max(0, fillPercent - 5)}%` }} />
-                                {isCompleted && <div className="absolute inset-0 flex items-center justify-center z-30"><div className="bg-green-500 text-black px-4 py-1 rounded-full font-black text-[10px] shadow-lg rotate-[-5deg]">CAPPED</div></div>}
-                                {isActive && <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 text-center"><p className="text-6xl font-black italic text-white drop-shadow-[0_4px_10px_rgba(0,0,0,0.9)]">{currentPlayer.currentGlassMl}</p><p className="text-[10px] uppercase text-amber-500 font-black">ML</p></div>}
+                            <div className={`relative w-full aspect-[1/2.5] max-h-[44vh] transition-all duration-700 flex flex-col justify-end ${isCompleted ? 'scale-105' : isActive ? 'scale-110' : 'opacity-30 grayscale'}`}>
+                                {/* Max Limit Rim Label */}
+                                <div className={`absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap z-30 font-black uppercase tracking-[0.2em] ${isActive ? 'text-[11px] text-amber-400' : isCompleted ? 'text-[10px] text-green-400' : 'text-[9px] text-white/50'}`}>
+                                  MAX {targetMl}ML
+                                </div>
+
+                                {/* Max Limit Line at Top of Glass */}
+                                <div className={`absolute top-0 left-0 right-0 z-30 border-t-2 border-dashed pointer-events-none ${isActive ? 'border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.75)]' : isCompleted ? 'border-green-400/70' : 'border-white/25'}`} />
+
+                                {/* Glass Shell */}
+                                <div className={`absolute inset-0 border-x-4 border-b-8 rounded-b-[2.5rem] z-20 pointer-events-none shadow-inner overflow-hidden ${isActive ? (isNearFull ? 'border-amber-400/80' : 'border-amber-500/45') : isCompleted ? 'border-green-500/50' : 'border-white/20'}`}>
+                                  {/* Measurement Ticks */}
+                                  {isActive && tickMarks.map((ml) => {
+                                    const bottomPct = (ml / targetMl) * 100;
+                                    return (
+                                      <div
+                                        key={ml}
+                                        className="absolute left-0 right-0 flex items-center justify-end pr-2 border-t border-white/15"
+                                        style={{ bottom: `${bottomPct}%` }}
+                                      >
+                                        <span className="text-[9px] font-bold tabular-nums text-white/45 leading-none pt-0.5">
+                                          {ml}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+
+                                {/* Liquid Fill (clipped to glass shape) */}
+                                <div className="absolute inset-0 rounded-b-[2.2rem] overflow-hidden z-10 pointer-events-none">
+                                  <div
+                                    className="absolute bottom-0 left-0 w-full transition-all duration-700 bg-gradient-to-t from-[#1a0b02] via-[#5c2c06] to-[#b45309]"
+                                    style={{ height: `${fillPercent}%` }}
+                                  >
+                                    {fillPercent > 0 && !isCompleted && (
+                                      <div className="absolute top-0 left-0 right-0 h-1.5 bg-amber-300/60" />
+                                    )}
+                                  </div>
+                                </div>
+
+                                {isCompleted && (
+                                  <div className="absolute inset-0 flex flex-col items-center justify-center z-30 gap-2">
+                                    <div className="bg-green-500 text-black px-4 py-1 rounded-full font-black text-[10px] shadow-lg rotate-[-5deg]">CAPPED</div>
+                                    <span className="text-xs font-black tabular-nums text-white/90 drop-shadow">{targetMl} / {targetMl} ML</span>
+                                  </div>
+                                )}
+
+                                {isActive && (
+                                  <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 text-center w-full px-2">
+                                    <p className="text-5xl xl:text-6xl font-black italic tabular-nums text-white drop-shadow-[0_4px_10px_rgba(0,0,0,0.95)] leading-none">
+                                      {currentPlayer.currentGlassMl}
+                                    </p>
+                                    <p className="text-[11px] uppercase text-amber-300 font-black tabular-nums tracking-wider mt-1 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+                                      / {targetMl} ML
+                                    </p>
+                                    <div className="mt-3 inline-block bg-black/75 border border-amber-500/60 rounded-lg px-2.5 py-1">
+                                      <p className="text-[10px] font-black uppercase tracking-wider text-amber-400 tabular-nums leading-tight">
+                                        {mlNeeded} ML LEFT
+                                      </p>
+                                      <p className="text-[11px] font-black uppercase text-white tabular-nums leading-tight">
+                                        {ptsNeededLabel} PTS
+                                      </p>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {!isActive && !isCompleted && (
+                                  <div className="absolute inset-0 flex items-center justify-center z-30">
+                                    <span className="text-xs font-black tabular-nums text-white/60">0 / {targetMl} ML</span>
+                                  </div>
+                                )}
                             </div>
                         </div>
                     );
                 })}
             </div>
 
-            <div className="h-12 mt-6">
-                {assistTarget && <div className="bg-white text-black px-10 py-3 rounded-full font-black italic text-2xl animate-bounce shadow-2xl border-4 border-amber-500 uppercase">{assistTarget}</div>}
+            <div className="min-h-14 mt-4 flex items-center justify-center">
+                {assistTarget ? (
+                  <div className="bg-white text-black px-8 py-2.5 rounded-full font-black italic text-xl xl:text-2xl shadow-2xl border-4 border-amber-500 uppercase flex items-center gap-3">
+                    <span>{assistTarget}</span>
+                    <span className="text-sm not-italic font-black text-amber-700 tabular-nums">({mlNeeded}ML / {ptsNeededLabel} PTS LEFT)</span>
+                  </div>
+                ) : (
+                  <div className="bg-black/75 border-2 border-amber-500/50 text-amber-100 px-8 py-2.5 rounded-full font-black uppercase tracking-wider text-sm xl:text-base shadow-xl tabular-nums">
+                    AIM FOR <span className="text-amber-400">{mlNeeded} ML</span> ({ptsNeededLabel} PTS) &bull; OVER {targetMl} ML HALVES GLASS
+                  </div>
+                )}
             </div>
         </div>
       </div>
