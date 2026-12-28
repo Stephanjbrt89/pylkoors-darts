@@ -232,18 +232,17 @@ export default function HalfeertjiesPage() {
   const winner = gameState.players.find((p) => p.id === gameState.winnerId) ?? standings[0];
 
   const isSolo = gameState.players.length === 1;
-  const splitIdx = Math.ceil(gameState.players.length / 2);
-  const leftPlayers = isSolo ? [] : gameState.players.slice(0, splitIdx);
-  const rightPlayers = isSolo ? gameState.players : gameState.players.slice(splitIdx);
-  const gridTemplateColumns = isSolo
-    ? '140px minmax(0, 1fr)'
-    : `repeat(${leftPlayers.length}, minmax(0, 1fr)) 140px repeat(${rightPlayers.length}, minmax(0, 1fr))`;
+  const isVersus = gameState.players.length === 2;
+  const gridCols = isSolo || isVersus
+    ? 'grid-cols-[1fr_140px_1fr]'
+    : 'grid-cols-[1fr_1fr_140px_1fr_1fr]';
 
-  const renderPlayerHeader = (player: typeof gameState.players[0]) => {
+  const renderPlayerHeader = (player: typeof gameState.players[0] | undefined) => {
+    if (!player) return <div />;
     const pIdx = gameState.players.findIndex((p) => p.id === player.id);
     const isActive = pIdx === gameState.currentTurnIndex && gameState.phase === 'PLAY' && !gameState.isFinished;
     return (
-      <div key={player.id} className="flex flex-col items-center justify-center px-2 py-1 min-w-0">
+      <div className="flex flex-col items-center justify-center px-2 py-1 min-w-0">
         <div className="flex items-center gap-2">
           <img
             src={player.avatar_url}
@@ -267,7 +266,8 @@ export default function HalfeertjiesPage() {
     );
   };
 
-  const renderScoreCell = (player: typeof gameState.players[0], rowIdx: number, target: typeof gameState.targets[0]) => {
+  const renderScoreCell = (player: typeof gameState.players[0] | undefined, rowIdx: number, target: typeof gameState.targets[0]) => {
+    if (!player) return <div />;
     const pIdx = gameState.players.findIndex((p) => p.id === player.id);
     const isActiveRow = !gameState.isFinished && rowIdx === gameState.roundIndex;
     const isActiveCell = isActiveRow && pIdx === gameState.currentTurnIndex && gameState.phase === 'PLAY';
@@ -276,18 +276,18 @@ export default function HalfeertjiesPage() {
     if (result) {
       if (result.halved) {
         return (
-          <div key={player.id} className="flex items-center justify-center gap-2 px-2 tabular-nums">
+          <div className="flex items-center justify-center gap-2 px-2 tabular-nums">
             <span className="text-sm md:text-base font-black text-red-400 uppercase">÷2</span>
-            <span className="text-xs md:text-sm font-bold text-slate-400">{result.total}</span>
+            {!isSolo && <span className="text-xs md:text-sm font-bold text-slate-400">{result.total}</span>}
           </div>
         );
       }
       return (
-        <div key={player.id} className="flex items-center justify-center gap-2 px-2 tabular-nums">
+        <div className="flex items-center justify-center gap-2 px-2 tabular-nums">
           <span className="text-sm md:text-lg font-black text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.4)]">
             +{result.delta}
           </span>
-          <span className="text-xs md:text-sm font-bold text-slate-400">{result.total}</span>
+          {!isSolo && <span className="text-xs md:text-sm font-bold text-slate-400">{result.total}</span>}
         </div>
       );
     }
@@ -295,7 +295,7 @@ export default function HalfeertjiesPage() {
     if (isActiveCell) {
       if (target.type === 'TARGET_SCORE' && remainingForExact !== null && gameState.dartsThrown.length > 0 && !gameState.turnResolved) {
         return (
-          <div key={player.id} className="flex items-center justify-center gap-1.5 px-2 tabular-nums">
+          <div className="flex items-center justify-center gap-1.5 px-2 tabular-nums">
             {remainingForExact === 0 ? (
               <span className="text-xs md:text-sm font-black uppercase text-emerald-300 animate-pulse">
                 EXACT +{currentVisitSum}
@@ -314,7 +314,7 @@ export default function HalfeertjiesPage() {
       }
       if (gameState.dartsThrown.length > 0 && pendingTargetPoints > 0) {
         return (
-          <div key={player.id} className="flex items-center justify-center px-2 tabular-nums">
+          <div className="flex items-center justify-center px-2 tabular-nums">
             <span className="text-sm md:text-base font-black text-emerald-300 animate-pulse">
               +{pendingTargetPoints}
             </span>
@@ -322,14 +322,33 @@ export default function HalfeertjiesPage() {
         );
       }
       return (
-        <div key={player.id} className="flex items-center justify-center px-2">
+        <div className="flex items-center justify-center px-2">
           <span className="w-2.5 h-2.5 rounded-full bg-yellow-400 animate-pulse shadow-[0_0_10px_#facc15]" />
         </div>
       );
     }
 
     return (
-      <div key={player.id} className="flex items-center justify-center px-2">
+      <div className="flex items-center justify-center px-2">
+        <span className={`text-lg font-black ${isActiveRow ? 'text-slate-600' : 'text-slate-800'}`}>•</span>
+      </div>
+    );
+  };
+
+  const renderSoloTotalCell = (rowIdx: number) => {
+    const result = gameState.players[0]?.roundResults?.[rowIdx];
+    const isActiveRow = !gameState.isFinished && rowIdx === gameState.roundIndex;
+    if (result) {
+      return (
+        <div className="flex items-center justify-center px-2 tabular-nums">
+          <span className={`text-sm md:text-lg font-black ${result.halved ? 'text-red-400' : 'text-white'}`}>
+            {result.total}
+          </span>
+        </div>
+      );
+    }
+    return (
+      <div className="flex items-center justify-center px-2">
         <span className={`text-lg font-black ${isActiveRow ? 'text-slate-600' : 'text-slate-800'}`}>•</span>
       </div>
     );
@@ -370,18 +389,42 @@ export default function HalfeertjiesPage() {
 
         <div
           className={`flex-1 min-h-0 w-full bg-black/60 rounded-[2rem] border-4 border-slate-800 shadow-2xl flex flex-col overflow-hidden ${
-            isSolo ? 'max-w-lg' : gameState.players.length === 2 ? 'max-w-[960px]' : 'max-w-[1300px]'
+            isSolo ? 'max-w-xl' : isVersus ? 'max-w-[1100px]' : 'max-w-[1300px]'
           }`}
         >
-          <div
-            className="bg-[#111] grid items-center text-center py-1.5 border-b-2 border-yellow-500 shrink-0"
-            style={{ gridTemplateColumns }}
-          >
-            {leftPlayers.map((p) => renderPlayerHeader(p))}
-            <div className="font-black italic text-yellow-500 text-sm md:text-lg tracking-[0.2em] uppercase border-x border-white/10 py-1">
-              Target
-            </div>
-            {rightPlayers.map((p) => renderPlayerHeader(p))}
+          <div className={`bg-[#111] grid items-center text-center py-1.5 border-b-2 border-yellow-500 shrink-0 ${gridCols}`}>
+            {isSolo ? (
+              <>
+                {renderPlayerHeader(gameState.players[0])}
+                <div className="font-black italic text-yellow-500 text-sm md:text-lg tracking-[0.2em] uppercase border-x border-white/10 py-1">
+                  Target
+                </div>
+                <div className="flex flex-col items-center justify-center px-2 py-1">
+                  <p className="text-[10px] font-black uppercase text-slate-400 leading-none">Total</p>
+                  <p className="text-xl md:text-2xl font-black tabular-nums text-yellow-400 leading-tight">
+                    {gameState.players[0].score}
+                  </p>
+                </div>
+              </>
+            ) : isVersus ? (
+              <>
+                {renderPlayerHeader(gameState.players[0])}
+                <div className="font-black italic text-yellow-500 text-sm md:text-lg tracking-[0.2em] uppercase border-x border-white/10 py-1">
+                  Target
+                </div>
+                {renderPlayerHeader(gameState.players[1])}
+              </>
+            ) : (
+              <>
+                {renderPlayerHeader(gameState.players[0])}
+                {renderPlayerHeader(gameState.players[1])}
+                <div className="font-black italic text-yellow-500 text-sm md:text-lg tracking-[0.2em] uppercase border-x border-white/10 py-1">
+                  Target
+                </div>
+                {renderPlayerHeader(gameState.players[2])}
+                {renderPlayerHeader(gameState.players[3])}
+              </>
+            )}
           </div>
 
           <div className="flex-1 min-h-0 flex flex-col divide-y divide-white/5">
@@ -399,28 +442,65 @@ export default function HalfeertjiesPage() {
               return (
                 <div
                   key={`${target.label}-${rowIdx}`}
-                  className={`grid flex-1 min-h-0 items-center transition-colors ${
+                  className={`grid flex-1 min-h-0 items-center transition-colors ${gridCols} ${
                     isActiveRow
                       ? 'bg-yellow-500/10'
                       : isPastRow
                       ? 'opacity-75'
                       : 'opacity-45'
                   }`}
-                  style={{ gridTemplateColumns }}
                 >
-                  {leftPlayers.map((p) => renderScoreCell(p, rowIdx, target))}
-                  <div
-                    className={`h-full flex items-center justify-center font-black italic text-center border-x border-white/10 px-2 truncate transition-all ${
-                      isActiveRow
-                        ? 'bg-yellow-500 text-black text-base md:text-xl shadow-[0_0_20px_rgba(250,204,21,0.35)]'
-                        : isPastRow
-                        ? 'bg-black/50 text-yellow-400/60 text-xs md:text-sm'
-                        : 'bg-black/40 text-yellow-400 text-sm md:text-base'
-                    }`}
-                  >
-                    {displayLabel}
-                  </div>
-                  {rightPlayers.map((p) => renderScoreCell(p, rowIdx, target))}
+                  {isSolo ? (
+                    <>
+                      {renderScoreCell(gameState.players[0], rowIdx, target)}
+                      <div
+                        className={`h-full flex items-center justify-center font-black italic text-center border-x border-white/10 px-2 truncate transition-all ${
+                          isActiveRow
+                            ? 'bg-yellow-500 text-black text-base md:text-xl shadow-[0_0_20px_rgba(250,204,21,0.35)]'
+                            : isPastRow
+                            ? 'bg-black/50 text-yellow-400/60 text-xs md:text-sm'
+                            : 'bg-black/40 text-yellow-400 text-sm md:text-base'
+                        }`}
+                      >
+                        {displayLabel}
+                      </div>
+                      {renderSoloTotalCell(rowIdx)}
+                    </>
+                  ) : isVersus ? (
+                    <>
+                      {renderScoreCell(gameState.players[0], rowIdx, target)}
+                      <div
+                        className={`h-full flex items-center justify-center font-black italic text-center border-x border-white/10 px-2 truncate transition-all ${
+                          isActiveRow
+                            ? 'bg-yellow-500 text-black text-base md:text-xl shadow-[0_0_20px_rgba(250,204,21,0.35)]'
+                            : isPastRow
+                            ? 'bg-black/50 text-yellow-400/60 text-xs md:text-sm'
+                            : 'bg-black/40 text-yellow-400 text-sm md:text-base'
+                        }`}
+                      >
+                        {displayLabel}
+                      </div>
+                      {renderScoreCell(gameState.players[1], rowIdx, target)}
+                    </>
+                  ) : (
+                    <>
+                      {renderScoreCell(gameState.players[0], rowIdx, target)}
+                      {renderScoreCell(gameState.players[1], rowIdx, target)}
+                      <div
+                        className={`h-full flex items-center justify-center font-black italic text-center border-x border-white/10 px-2 truncate transition-all ${
+                          isActiveRow
+                            ? 'bg-yellow-500 text-black text-base md:text-xl shadow-[0_0_20px_rgba(250,204,21,0.35)]'
+                            : isPastRow
+                            ? 'bg-black/50 text-yellow-400/60 text-xs md:text-sm'
+                            : 'bg-black/40 text-yellow-400 text-sm md:text-base'
+                        }`}
+                      >
+                        {displayLabel}
+                      </div>
+                      {renderScoreCell(gameState.players[2], rowIdx, target)}
+                      {renderScoreCell(gameState.players[3], rowIdx, target)}
+                    </>
+                  )}
                 </div>
               );
             })}

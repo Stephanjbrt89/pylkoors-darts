@@ -27,6 +27,8 @@ export default function Home() {
   const [activePlayer, setActivePlayer] = useState<any>(null);
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
   const [records, setRecords] = useState<any[]>([]);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
 
   useEffect(() => {
     const initializeLobby = async () => {
@@ -97,6 +99,26 @@ export default function Home() {
     }
   };
 
+  const clearAllActiveSessions = async () => {
+    setClearingAll(true);
+    try {
+      const { error } = await supabase
+        .from('matches')
+        .update({ status: 'ABANDONED' })
+        .eq('status', 'IN_PROGRESS');
+      if (error) {
+        console.error('Failed to clear active sessions:', error);
+        return;
+      }
+      setActiveMatches([]);
+      setConfirmClearAll(false);
+    } catch (err) {
+      console.error('Failed to clear active sessions:', err);
+    } finally {
+      setClearingAll(false);
+    }
+  };
+
   return (
     <main className="min-h-screen bg-[#050505] text-white overflow-x-hidden">
       
@@ -150,9 +172,39 @@ export default function Home() {
 
             {activeMatches.length > 0 && activePlayer && (
               <div className="mt-12">
-                <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.4em] mb-6 flex items-center gap-2">
-                  <span className="w-2 h-2 bg-emerald-500 rounded-full animate-ping" /> Active Sessions
-                </h3>
+                <div className="flex items-center justify-between gap-4 mb-6">
+                  <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.4em] flex items-center gap-2">
+                    <span className="w-2 h-2 bg-emerald-500 rounded-full animate-ping" /> Active Sessions
+                  </h3>
+                  {confirmClearAll ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={clearAllActiveSessions}
+                        disabled={clearingAll}
+                        className="bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-wider transition cursor-pointer"
+                      >
+                        {clearingAll ? 'Clearing...' : 'Confirm Clear All'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearAll(false)}
+                        disabled={clearingAll}
+                        className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 px-3 py-1.5 rounded-full text-[10px] font-black uppercase tracking-wider transition cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearAll(true)}
+                      className="bg-slate-900/80 hover:bg-red-600/20 border border-slate-700 hover:border-red-500/50 text-slate-400 hover:text-red-400 px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-wider transition cursor-pointer"
+                    >
+                      Clear All
+                    </button>
+                  )}
+                </div>
                 <div className="flex gap-4 overflow-x-auto pb-4 no-scrollbar">
                   {activeMatches.map((m) => (
                     <div key={m.id} className="relative flex-shrink-0">
@@ -161,7 +213,7 @@ export default function Home() {
                           {String(m.mode).charAt(7) || <Target className="w-5 h-5" />}
                         </div>
                         <p className="text-sm font-bold italic uppercase tracking-tighter">
-                          {String(m.mode).replace('ARCADE_', '').replace('_', ' ')}
+                          {String(m.mode).replace('ARCADE_', '').replace(/_/g, ' ')}
                         </p>
                       </Link>
                       <button 
