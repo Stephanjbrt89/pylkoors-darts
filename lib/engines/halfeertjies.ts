@@ -3,11 +3,19 @@ import { Dart } from '@/types/schema';
 
 export type HalfeertjiesTarget = number | 'ANY_TRIPLE' | 'ANY_DOUBLE' | 'BULL' | 'TARGET_SCORE';
 
+export interface HalfeertjiesRoundResult {
+  delta: number;
+  total: number;
+  halved: boolean;
+  hit: boolean;
+}
+
 export interface HalfeertjiesPlayer {
   id: string;
   username: string;
   avatar_url: string;
   score: number;
+  roundResults?: Record<number, HalfeertjiesRoundResult>;
 }
 
 export interface HalfeertjiesState {
@@ -55,7 +63,8 @@ export const HalfeertjiesEngine = {
         id: p.id, 
         username: p.username, 
         avatar_url: p.avatar_url, 
-        score: 0 
+        score: 0,
+        roundResults: {},
       })),
       roundIndex: 0,
       currentTurnIndex: 0,
@@ -114,11 +123,22 @@ export const HalfeertjiesEngine = {
       });
     }
 
+    const oldScore = currentPlayer.score;
     if (hasHit) {
       currentPlayer.score += turnTotal;
     } else {
       currentPlayer.score = Math.floor(currentPlayer.score / 2);
     }
+
+    currentPlayer.roundResults = {
+      ...(currentPlayer.roundResults ?? {}),
+      [newState.roundIndex]: {
+        delta: currentPlayer.score - oldScore,
+        total: currentPlayer.score,
+        halved: !hasHit,
+        hit: hasHit,
+      },
+    };
 
     newState.turnResolved = true;
     return newState;

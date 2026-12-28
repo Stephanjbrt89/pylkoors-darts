@@ -287,7 +287,7 @@ export default function Home() {
                     </div>
                     <div className="min-w-0 flex-grow">
                       <p className="text-[9px] font-black text-slate-500 uppercase leading-none mb-1 truncate">
-                        {String(rec.game_mode).replace('ARCADE_', '').replace('_', ' ')}
+                        {String(rec.game_mode).replace('ARCADE_', '').replace(/_/g, ' ')}
                       </p>
                       <p className="text-xs font-bold text-white mb-0.5 truncate">
                         {String(rec.record_type).replace('_', ' ')}

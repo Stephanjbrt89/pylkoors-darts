@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { BatAndBowlEngine, BatAndBowlState } from '@/lib/engines/batAndBowl';
 import { ArcadeService } from '@/lib/services/arcadeService';
 import { MatchService } from '@/lib/services/matchService';
+import { StatsService } from '@/lib/services/statsService';
 import { SoundService } from '@/lib/services/soundService';
 import { GifService } from '@/lib/services/gifService';
 import { SquadSelect } from '@/components/SquadSelect';
@@ -25,14 +26,22 @@ export default function BatAndBowlPage() {
   const [gameState, setGameState] = useState<BatAndBowlState | null>(null);
   const [showSquadSelect, setShowSquadSelect] = useState(true);
   const [reactionUrl, setReactionUrl] = useState<string | null>(null);
+  const [showWinModal, setShowWinModal] = useState(false);
+  const [newRecords, setNewRecords] = useState<Array<{ type: 'HIGHEST_SCORE' | 'LOWEST_SCORE'; value: number; username: string }>>([]);
+  const [selectedSquad, setSelectedSquad] = useState<Array<{ id: string; username: string; avatar_url: string }>>([]);
   const [isPadExpanded, setIsPadExpanded] = useState(false);
   const [history, setHistory] = useState<BatAndBowlState[]>([]);
   const router = useRouter();
 
-  const handleStartGame = async (selectedPlayers: any[]) => {
+  const handleStartGame = async (selectedPlayers: Array<{ id: string; username: string; avatar_url: string }>) => {
     setShowSquadSelect(false);
+    setShowWinModal(false);
+    setNewRecords([]);
+    setReactionUrl(null);
+    setHistory([]);
     try {
       const cleaned = selectedPlayers.map(p => ({ id: String(p.id), username: String(p.username), avatar_url: String(p.avatar_url) }));
+      setSelectedSquad(cleaned);
       const id = await ArcadeService.createMultiplayerMatch('bat_and_bowl', cleaned.map(p => p.id));
       const gamePlayers = cleaned.length === 1 
         ? [cleaned[0], { ...cleaned[0], id: 'solo-self', username: cleaned[0].username + ' (Self)', avatar_url: cleaned[0].avatar_url }]
@@ -82,7 +91,55 @@ export default function BatAndBowlPage() {
     setHistory((prev) => prev.slice(0, -1));
     setGameState(prevSnap);
     setReactionUrl(null);
+    setShowWinModal(false);
+    setNewRecords([]);
     void ArcadeService.saveGameState(matchId, prevSnap);
+  };
+
+  const handleChangePlayers = () => {
+    cancelTurnHold();
+    setShowWinModal(false);
+    setNewRecords([]);
+    setReactionUrl(null);
+    setHistory([]);
+    setMatchId(null);
+    setGameState(null);
+    setShowSquadSelect(true);
+  };
+
+  const recordBatAndBowlRecords = async (finalState: BatAndBowlState, activeMatchId: string) => {
+    const innings1Batsman = finalState.players.find(p => p.role === 'bowling');
+    const innings2Batsman = finalState.players.find(p => p.role === 'batting');
+
+    const entries: Array<{ id: string; username: string; score: number }> = [];
+    if (innings1Batsman && innings1Batsman.id !== 'solo-self' && finalState.innings_1_target !== null) {
+      entries.push({ id: innings1Batsman.id, username: innings1Batsman.username, score: finalState.innings_1_target });
+    }
+    if (innings2Batsman && innings2Batsman.id !== 'solo-self') {
+      entries.push({ id: innings2Batsman.id, username: innings2Batsman.username, score: innings2Batsman.score });
+    }
+
+    const broken: Array<{ type: 'HIGHEST_SCORE' | 'LOWEST_SCORE'; value: number; username: string }> = [];
+    let highEntry: { type: 'HIGHEST_SCORE'; value: number; username: string } | null = null;
+    let lowEntry: { type: 'LOWEST_SCORE'; value: number; username: string } | null = null;
+
+    for (const entry of entries) {
+      const brokeHigh = await StatsService.updateRecord('ARCADE_BAT_AND_BOWL', 'HIGHEST_SCORE', entry.id, entry.score, activeMatchId);
+      if (brokeHigh) {
+        highEntry = { type: 'HIGHEST_SCORE', value: entry.score, username: entry.username };
+      }
+      const brokeLow = await StatsService.updateRecord('ARCADE_BAT_AND_BOWL', 'LOWEST_SCORE', entry.id, entry.score, activeMatchId);
+      if (brokeLow) {
+        lowEntry = { type: 'LOWEST_SCORE', value: entry.score, username: entry.username };
+      }
+    }
+
+    if (highEntry) broken.push(highEntry);
+    if (lowEntry) broken.push(lowEntry);
+    if (broken.length > 0) {
+      setNewRecords(broken);
+      SoundService.play('record');
+    }
   };
 
   const handleEndTurn = () => {
@@ -97,8 +154,17 @@ export default function BatAndBowlPage() {
     if (nextState.phase === 'FINISHED') {
         cancelTurnHold();
         SoundService.play('win');
-        setReactionUrl(GifService.getRandomGifUrl('WINNER'));
-        if (nextState.winnerId) MatchService.finishMatch(matchId, nextState.winnerId);
+        const winGif = GifService.getRandomGifUrl('WINNER');
+        if (winGif) {
+          setShowWinModal(false);
+          setReactionUrl(winGif);
+        } else {
+          setShowWinModal(true);
+        }
+        if (nextState.winnerId && nextState.winnerId !== 'solo-self') {
+          void MatchService.finishMatch(matchId, nextState.winnerId);
+        }
+        void recordBatAndBowlRecords(nextState, matchId);
     } else if (nextState.phase === 'PLAY' && (nextState.turnLocked || nextState.dartsThrown.length >= 3)) {
       markTurnComplete();
     }
@@ -217,7 +283,86 @@ export default function BatAndBowlPage() {
           />
         </div>
       )}
-      <ReactionOverlay url={reactionUrl} onFinished={() => setReactionUrl(null)} />
+      {gameState.phase === 'FINISHED' && showWinModal && (() => {
+        const winner = gameState.players.find(p => p.id === gameState.winnerId) ?? batsman;
+        const winnerRole = winner.role === 'batting' ? 'Chased Down The Target' : 'Bowled Them Out';
+        return (
+          <div className="fixed inset-0 z-[1000] bg-black/95 backdrop-blur-md flex items-center justify-center p-6 animate-in zoom-in duration-300">
+            <div className="relative bg-[#0a0a1a] border-4 border-[#00FF66] p-10 rounded-[3rem] max-w-xl w-full text-center shadow-[0_0_60px_rgba(0,255,102,0.2)]">
+              <p className="text-xs font-black text-[#00FF66] uppercase tracking-[0.4em] mb-2">{winnerRole}</p>
+              <h2 className="text-6xl md:text-7xl font-black italic text-[#00FF66] uppercase mb-6 tracking-tighter">VICTORY!</h2>
+              <img
+                src={winner.avatar_url}
+                className="w-36 h-36 rounded-full border-4 border-[#00FF66] mx-auto mb-4 object-cover bg-black shadow-2xl"
+                alt={winner.username}
+              />
+              <p className="text-4xl font-black text-white uppercase italic mb-4">{winner.username}</p>
+              <div className="flex items-center justify-center gap-6 text-sm font-black uppercase tracking-wider text-slate-300 bg-black/50 border border-white/10 rounded-2xl py-3 px-5 mb-8">
+                <div>
+                  <p className="text-[10px] text-slate-500">Runs</p>
+                  <p className="text-2xl text-[#00FF66] tabular-nums">{batsman.score}</p>
+                </div>
+                {gameState.innings_1_target !== null && (
+                  <>
+                    <div className="h-8 w-px bg-white/10" />
+                    <div>
+                      <p className="text-[10px] text-slate-500">Target</p>
+                      <p className="text-2xl text-white tabular-nums">{gameState.innings_1_target + 1}</p>
+                    </div>
+                  </>
+                )}
+                <div className="h-8 w-px bg-white/10" />
+                <div>
+                  <p className="text-[10px] text-slate-500">Wickets</p>
+                  <p className="text-2xl text-red-400 tabular-nums">{bowler.wickets}/10</p>
+                </div>
+              </div>
+              {newRecords.length > 0 && (
+                <div className="mb-6 bg-amber-500/10 border-2 border-amber-400/60 rounded-2xl px-4 py-3 flex flex-col gap-1">
+                  <p className="text-[10px] font-black text-amber-400 uppercase tracking-[0.35em]">New Bar Record</p>
+                  <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs font-black uppercase text-white">
+                    {newRecords.map((rec) => (
+                      <span key={rec.type}>
+                        {rec.type === 'HIGHEST_SCORE' ? 'Highest' : 'Lowest'}: {rec.value} ({rec.username})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-4">
+                <button
+                  onClick={() => handleStartGame(selectedSquad)}
+                  className="bg-[#00FF66] text-black py-4 rounded-2xl font-black text-xl hover:brightness-110 transition uppercase italic cursor-pointer"
+                >
+                  Rematch
+                </button>
+                <button
+                  onClick={() => router.push('/')}
+                  className="bg-slate-900 text-white border border-slate-700 py-4 rounded-2xl font-black text-xl hover:bg-red-600 transition uppercase italic cursor-pointer"
+                >
+                  Lobby
+                </button>
+                <button
+                  onClick={handleChangePlayers}
+                  className="col-span-2 bg-slate-800/80 text-slate-200 border border-slate-600 py-3.5 rounded-2xl font-black text-sm hover:bg-slate-700 hover:text-white transition uppercase tracking-wider italic cursor-pointer"
+                >
+                  Restart with Different Players
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      <ReactionOverlay
+        url={reactionUrl}
+        onFinished={() => {
+          setReactionUrl(null);
+          if (gameState.phase === 'FINISHED') {
+            setShowWinModal(true);
+          }
+        }}
+      />
     </main>
   );
 }

@@ -32,8 +32,14 @@ export default function FightGamePage() {
   const router = useRouter();
 
   const handleStartGame = async (selectedPlayers: any[]) => {
+    cancelTurnHold();
     setShowSquadSelect(false);
     setSelectedSquad(selectedPlayers);
+    setHistory([]);
+    setReactionUrl(null);
+    setImpactPlayerId(null);
+    setHealPlayerId(null);
+    setImpactData(null);
     try {
       const cleaned = selectedPlayers.map(p => ({ id: String(p.id), username: String(p.username), avatar_url: String(p.avatar_url) }));
       const id = await ArcadeService.createMultiplayerMatch('ARCADE_FIGHT', cleaned.map(p => p.id));
@@ -77,6 +83,18 @@ export default function FightGamePage() {
     void ArcadeService.saveGameState(matchId, prevSnap);
   };
 
+  const handleChangePlayers = () => {
+    cancelTurnHold();
+    setReactionUrl(null);
+    setImpactPlayerId(null);
+    setHealPlayerId(null);
+    setImpactData(null);
+    setHistory([]);
+    setMatchId(null);
+    setGameState(null);
+    setShowSquadSelect(true);
+  };
+
   const handleEndTurn = () => {
     if (!gameState || !matchId || gameState.phase !== 'PLAY' || gameState.isFinished) return;
     advanceImmediately();
@@ -91,7 +109,6 @@ export default function FightGamePage() {
       const tid = String(nextState.lastAction.targetId);
       setImpactPlayerId(tid);
       setImpactData({ val: nextState.lastAction.value });
-      SoundService.play('bust');
       setTimeout(() => { setImpactPlayerId(null); setImpactData(null); }, 600);
       if (nextState.players.find(p => p.id === tid)?.isEliminated) setReactionUrl(GifService.getRandomGifUrl('ELIMINATED'));
     } 
@@ -192,10 +209,12 @@ export default function FightGamePage() {
           <div className="fixed inset-0 z-[1000] bg-black/95 flex flex-col items-center justify-center p-6 animate-in zoom-in">
               <div className="relative bg-[#0a0a1a] border-4 border-red-600 p-10 rounded-[3rem] max-w-xl w-full text-center shadow-2xl">
                 <h2 className="text-7xl font-black italic text-red-600 uppercase mb-4">VICTORY</h2>
-                <img src={winner.avatar_url} className="w-32 h-32 rounded-full border-4 border-yellow-500 mx-auto mb-4 object-cover bg-black" />
-                <div className="grid grid-cols-2 gap-4 mt-10">
-                    <button onClick={() => handleStartGame(selectedSquad)} className="bg-white text-black py-4 rounded-2xl font-black text-xl hover:bg-cyan-400 transition">REMATCH</button>
-                    <button onClick={() => router.push('/')} className="bg-slate-900 text-white border border-slate-700 py-4 rounded-2xl font-black text-xl hover:bg-red-600 transition">LOBBY</button>
+                <img src={winner.avatar_url} className="w-32 h-32 rounded-full border-4 border-yellow-500 mx-auto mb-3 object-cover bg-black" alt={winner.username} />
+                <p className="text-3xl font-black text-white uppercase italic mb-2">{winner.username}</p>
+                <div className="grid grid-cols-2 gap-4 mt-8">
+                    <button onClick={() => handleStartGame(selectedSquad)} className="bg-white text-black py-4 rounded-2xl font-black text-xl hover:bg-cyan-400 transition uppercase italic cursor-pointer">REMATCH</button>
+                    <button onClick={() => router.push('/')} className="bg-slate-900 text-white border border-slate-700 py-4 rounded-2xl font-black text-xl hover:bg-red-600 transition uppercase italic cursor-pointer">LOBBY</button>
+                    <button onClick={handleChangePlayers} className="col-span-2 bg-slate-800/80 text-slate-200 border border-slate-600 py-3.5 rounded-2xl font-black text-sm hover:bg-slate-700 hover:text-white transition uppercase tracking-wider italic cursor-pointer">Rematch with Different Players</button>
                 </div>
               </div>
           </div>
