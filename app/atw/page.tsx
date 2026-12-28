@@ -29,12 +29,18 @@ export default function AroundTheWorldPage() {
   const [reactionUrl, setReactionUrl] = useState<string | null>(null);
   const [dartCount, setDartCount] = useState(0);
   const [recordData, setRecordData] = useState<any>(null);
+  const [selectedSquad, setSelectedSquad] = useState<Array<{ id: string; username: string; avatar_url: string }>>([]);
   const [isPadExpanded, setIsPadExpanded] = useState(false);
   const [history, setHistory] = useState<Array<{ gameState: ATWState; dartCount: number }>>([]);
   const router = useRouter();
 
   const handleStartGame = async (selectedPlayers: any[]) => {
+    cancelTurnHold();
     setShowSquadSelect(false);
+    setSelectedSquad(selectedPlayers);
+    setHistory([]);
+    setReactionUrl(null);
+    setRecordData(null);
     try {
       const cleaned = selectedPlayers.map(p => ({ 
         id: String(p.id), 
@@ -86,6 +92,17 @@ export default function AroundTheWorldPage() {
     setReactionUrl(null);
     setRecordData(null);
     void ArcadeService.saveGameState(matchId, prevSnap.gameState);
+  };
+
+  const handleChangePlayers = () => {
+    cancelTurnHold();
+    setHistory([]);
+    setReactionUrl(null);
+    setRecordData(null);
+    setMatchId(null);
+    setGameState(null);
+    setDartCount(0);
+    setShowSquadSelect(true);
   };
 
   const handleHit = async (score: number, multiplier: number, label: string) => {
@@ -226,6 +243,26 @@ export default function AroundTheWorldPage() {
           />
         </div>
       )}
+
+      {gameState.isFinished && !recordData && (() => {
+        const winner = gameState.players.find(p => p.id === gameState.winnerId) ?? currentPlayer;
+        return (
+          <div className="fixed inset-0 z-[1000] bg-black/95 flex items-center justify-center p-6 animate-in zoom-in">
+            <div className="relative bg-[#0a0a1a] border-4 border-cyan-500 p-10 rounded-[3rem] max-w-xl w-full text-center shadow-2xl">
+              <p className="text-xs font-black text-cyan-400 uppercase tracking-[0.4em] mb-2">Journey Complete</p>
+              <h2 className="text-6xl font-black italic text-cyan-400 uppercase mb-6 tracking-tighter">WINNER!</h2>
+              <img src={winner.avatar_url} className="w-32 h-32 rounded-full border-4 border-cyan-400 mx-auto mb-4 object-cover bg-black shadow-2xl" alt={winner.username} />
+              <p className="text-4xl font-black text-white uppercase italic mb-2">{winner.username}</p>
+              <p className="text-2xl font-black text-cyan-300 tabular-nums mb-8">{dartCount} DARTS</p>
+              <div className="grid grid-cols-2 gap-4">
+                <button onClick={() => handleStartGame(selectedSquad.length > 0 ? selectedSquad : gameState.players)} className="bg-cyan-400 text-black py-4 rounded-2xl font-black text-xl hover:bg-cyan-300 transition uppercase italic cursor-pointer">Rematch</button>
+                <button onClick={() => router.push('/')} className="bg-slate-900 text-white border border-slate-700 py-4 rounded-2xl font-black text-xl hover:bg-red-600 transition uppercase italic cursor-pointer">Lobby</button>
+                <button onClick={handleChangePlayers} className="col-span-2 bg-slate-800/80 text-slate-200 border border-slate-600 py-3.5 rounded-2xl font-black text-sm hover:bg-slate-700 hover:text-white transition uppercase tracking-wider italic cursor-pointer">Rematch with Different Players</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <ReactionOverlay url={reactionUrl} onFinished={() => setReactionUrl(null)} />
       <NewRecordModal show={!!recordData} type={recordData?.type} value={recordData?.value} playerName={recordData?.name} />

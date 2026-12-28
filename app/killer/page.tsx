@@ -36,8 +36,11 @@ export default function KillerPage() {
   };
 
   const handleStartGame = async (chosenDifficulty: 'EASY' | 'HARD') => {
+    cancelTurnHold();
     setDifficulty(chosenDifficulty);
     setShowDifficultySelect(false);
+    setHistory([]);
+    setReactionUrl(null);
     try {
       const id = await ArcadeService.createMultiplayerMatch('ARCADE_KILLER', selectedSquad.map(p => p.id));
       const initialState = KillerEngine.createInitialState(selectedSquad, chosenDifficulty);
@@ -79,6 +82,16 @@ export default function KillerPage() {
     setGameState(prevSnap);
     setReactionUrl(null);
     void ArcadeService.saveGameState(matchId, prevSnap);
+  };
+
+  const handleChangePlayers = () => {
+    cancelTurnHold();
+    setHistory([]);
+    setReactionUrl(null);
+    setMatchId(null);
+    setGameState(null);
+    setShowDifficultySelect(false);
+    setShowSquadSelect(true);
   };
 
   const handleEndTurn = () => {
@@ -255,8 +268,9 @@ export default function KillerPage() {
                 <img src={gameState.players.find(p => p.id === gameState.winnerId)?.avatar_url} className="w-40 h-40 rounded-full border-8 border-yellow-500 mx-auto mb-6 object-cover bg-black shadow-2xl" alt="" />
                 <p className="text-4xl font-black text-white uppercase italic">{gameState.players.find(p => p.id === gameState.winnerId)?.username}</p>
                 <div className="grid grid-cols-2 gap-4 mt-10">
-                    <button onClick={() => handleStartGame(difficulty)} className="bg-white text-black py-6 rounded-3xl font-black text-2xl hover:scale-105 transition shadow-lg uppercase italic">Rematch</button>
-                    <button onClick={() => router.push('/')} className="bg-slate-900 text-white border-2 border-slate-700 py-6 rounded-3xl font-black text-2xl hover:bg-red-600 transition shadow-lg uppercase italic">Lobby</button>
+                    <button onClick={() => handleStartGame(difficulty)} className="bg-white text-black py-5 rounded-3xl font-black text-2xl hover:scale-105 transition shadow-lg uppercase italic cursor-pointer">Rematch</button>
+                    <button onClick={() => router.push('/')} className="bg-slate-900 text-white border-2 border-slate-700 py-5 rounded-3xl font-black text-2xl hover:bg-red-600 transition shadow-lg uppercase italic cursor-pointer">Lobby</button>
+                    <button onClick={handleChangePlayers} className="col-span-2 bg-slate-800/80 text-slate-200 border border-slate-600 py-3.5 rounded-2xl font-black text-sm hover:bg-slate-700 hover:text-white transition uppercase tracking-wider italic cursor-pointer">Rematch with Different Players</button>
                 </div>
               </div>
           </div>

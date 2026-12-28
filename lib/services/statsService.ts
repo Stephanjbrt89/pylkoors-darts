@@ -36,12 +36,16 @@ export const StatsService = {
             record_type: type,
             player_id: playerId,
             value: value,
-            match_id: matchId
+            match_id: matchId,
+            created_at: new Date().toISOString()
           }, { 
             onConflict: 'game_mode, record_type' 
           });
 
-        if (error) throw error;
+        if (error) {
+          console.error('Stats Error (game_records upsert failed):', error.code, error.message);
+          throw error;
+        }
         return true; 
       }
       return false;

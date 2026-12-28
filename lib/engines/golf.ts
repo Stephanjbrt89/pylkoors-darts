@@ -72,7 +72,7 @@ export const GolfEngine = {
   },
 
   bankAndAdvance: (state: GolfState): GolfState => {
-    if (state.currentVisitDarts.length === 0) return state;
+    if (state.isFinished || state.currentVisitDarts.length === 0) return state;
     
     // Create new state object for React to detect change
     const newState = { 
@@ -94,14 +94,15 @@ export const GolfEngine = {
     currentPlayer.totalScore = currentPlayer.totalScore + holeScore;
 
     // Logic for next turn
-    let nextPlayerIndex = (newState.currentTurnIndex + 1) % newState.players.length;
+    const nextPlayerIndex = (newState.currentTurnIndex + 1) % newState.players.length;
     let nextHole = newState.currentHole;
     if (nextPlayerIndex === 0) nextHole++;
 
     let isFinished = false;
-    let winnerId = null;
+    let winnerId: string | null = null;
     if (nextHole > newState.totalHoles) {
       isFinished = true;
+      nextHole = newState.totalHoles;
       winnerId = [...newState.players].sort((a, b) => a.totalScore - b.totalScore)[0].id;
     }
 

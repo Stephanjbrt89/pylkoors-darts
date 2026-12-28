@@ -26,12 +26,18 @@ export default function BrandySpecialPage() {
   const [showSquadSelect, setShowSquadSelect] = useState(true);
   const [reactionUrl, setReactionUrl] = useState<string | null>(null);
   const [recordData, setRecordData] = useState<any>(null);
+  const [selectedSquad, setSelectedSquad] = useState<Array<{ id: string; username: string; avatar_url: string }>>([]);
   const [isPadExpanded, setIsPadExpanded] = useState(false);
   const [history, setHistory] = useState<BrandyState[]>([]);
   const router = useRouter();
 
   const handleStartGame = async (selectedPlayers: any[]) => {
+    cancelTurnHold();
     setShowSquadSelect(false);
+    setSelectedSquad(selectedPlayers);
+    setHistory([]);
+    setReactionUrl(null);
+    setRecordData(null);
     try {
       const cleaned = selectedPlayers.map(p => ({ 
         id: String(p.id), username: String(p.username), avatar_url: String(p.avatar_url) 
@@ -77,6 +83,16 @@ export default function BrandySpecialPage() {
     setGameState(prevSnap);
     setReactionUrl(null);
     void ArcadeService.saveGameState(matchId, prevSnap);
+  };
+
+  const handleChangePlayers = () => {
+    cancelTurnHold();
+    setHistory([]);
+    setReactionUrl(null);
+    setRecordData(null);
+    setMatchId(null);
+    setGameState(null);
+    setShowSquadSelect(true);
   };
 
   const handleEndTurn = () => {
@@ -223,11 +239,17 @@ export default function BrandySpecialPage() {
 
       {/* WINNER MODAL */}
       {gameState.isFinished && (
-          <div className="fixed inset-0 z-[10000] bg-black/95 flex flex-col items-center justify-center p-6 animate-in zoom-in">
-              <h2 className="text-9xl font-black italic text-amber-500 uppercase mb-8 tracking-tighter">ELITE POUR</h2>
-              <img src={gameState.players.find(p => p.id === gameState.winnerId)?.avatar_url} className="w-56 h-56 rounded-full border-8 border-amber-500 shadow-2xl mb-8 object-cover bg-black" alt="" />
-              <p className="text-4xl font-black text-white uppercase mb-12 italic">{gameState.players.find(p => p.id === gameState.winnerId)?.username} Wins</p>
-              <button onClick={() => window.location.reload()} className="bg-white text-black px-20 py-8 rounded-full font-black text-2xl hover:scale-110 transition shadow-lg uppercase tracking-tighter">Rematch</button>
+          <div className="fixed inset-0 z-[1000] bg-black/95 flex items-center justify-center p-6 animate-in zoom-in">
+              <div className="relative bg-[#0a0a1a] border-4 border-amber-500 p-10 rounded-[3rem] max-w-xl w-full text-center shadow-2xl">
+                <h2 className="text-7xl font-black italic text-amber-500 uppercase mb-6 tracking-tighter">ELITE POUR</h2>
+                <img src={gameState.players.find(p => p.id === gameState.winnerId)?.avatar_url} className="w-40 h-40 rounded-full border-4 border-amber-500 shadow-2xl mx-auto mb-4 object-cover bg-black" alt="" />
+                <p className="text-4xl font-black text-white uppercase mb-8 italic">{gameState.players.find(p => p.id === gameState.winnerId)?.username} Wins</p>
+                <div className="grid grid-cols-2 gap-4">
+                  <button onClick={() => handleStartGame(selectedSquad.length > 0 ? selectedSquad : gameState.players)} className="bg-amber-500 text-black py-4 rounded-2xl font-black text-xl hover:bg-amber-400 transition shadow-lg uppercase italic cursor-pointer">Rematch</button>
+                  <button onClick={() => router.push('/')} className="bg-slate-900 text-white border border-slate-700 py-4 rounded-2xl font-black text-xl hover:bg-red-600 transition shadow-lg uppercase italic cursor-pointer">Lobby</button>
+                  <button onClick={handleChangePlayers} className="col-span-2 bg-slate-800/80 text-slate-200 border border-slate-600 py-3.5 rounded-2xl font-black text-sm hover:bg-slate-700 hover:text-white transition uppercase tracking-wider italic cursor-pointer">Rematch with Different Players</button>
+                </div>
+              </div>
           </div>
       )}
 

@@ -126,6 +126,17 @@ export default function HalfeertjiesPage() {
     void ArcadeService.saveGameState(activeMatchId, prevSnap);
   };
 
+  const handleChangePlayers = () => {
+    cancelTurnHold();
+    setHistory([]);
+    setReactionUrl(null);
+    setRecordData(null);
+    matchIdRef.current = null;
+    setMatchId(null);
+    syncGameState(null);
+    setShowSquadSelect(true);
+  };
+
   const handleEndTurn = () => {
     const current = gameStateRef.current;
     const activeMatchId = matchIdRef.current;
@@ -293,20 +304,20 @@ export default function HalfeertjiesPage() {
     }
 
     if (isActiveCell) {
-      if (target.type === 'TARGET_SCORE' && remainingForExact !== null && gameState.dartsThrown.length > 0 && !gameState.turnResolved) {
+      if (target.type === 'TARGET_SCORE' && remainingForExact !== null && !gameState.turnResolved) {
         return (
-          <div className="flex items-center justify-center gap-1.5 px-2 tabular-nums">
+          <div className="flex items-center justify-center gap-2 px-2 tabular-nums">
             {remainingForExact === 0 ? (
-              <span className="text-xs md:text-sm font-black uppercase text-emerald-300 animate-pulse">
+              <span className="text-base md:text-xl font-black uppercase text-emerald-300 animate-pulse">
                 EXACT +{currentVisitSum}
               </span>
             ) : remainingForExact > 0 ? (
-              <span className="text-xs md:text-sm font-black uppercase text-cyan-300">
+              <span className="text-base md:text-xl font-black uppercase text-cyan-300 drop-shadow-[0_0_10px_rgba(34,211,238,0.6)]">
                 NEED {remainingForExact}
               </span>
             ) : (
-              <span className="text-xs md:text-sm font-black uppercase text-red-400">
-                BUST ({remainingForExact})
+              <span className="text-base md:text-xl font-black uppercase text-red-400">
+                OVER +{Math.abs(remainingForExact)}
               </span>
             )}
           </div>
@@ -377,15 +388,35 @@ export default function HalfeertjiesPage() {
       </div>
 
       <div className="relative z-10 flex flex-col items-center justify-center p-2 gap-2 overflow-hidden h-full min-h-0">
-        <VisitDartsBar
-          darts={gameState.dartsThrown}
-          showTotal={true}
-          canUndo={history.length > 0}
-          onUndoLast={handleUndo}
-          awaitingTakeout={isHoldingTurn || Boolean(gameState.turnResolved) || gameState.dartsThrown.length >= 3}
-          onNextTurn={handleEndTurn}
-          compact
-        />
+        <div className="flex flex-wrap items-center justify-center gap-3 shrink-0 w-full max-w-[1300px]">
+          <VisitDartsBar
+            darts={gameState.dartsThrown}
+            showTotal={true}
+            canUndo={history.length > 0}
+            onUndoLast={handleUndo}
+            awaitingTakeout={isHoldingTurn || Boolean(gameState.turnResolved) || gameState.dartsThrown.length >= 3}
+            onNextTurn={handleEndTurn}
+            compact
+          />
+          {!gameState.isFinished && currentTarget.type === 'TARGET_SCORE' && remainingForExact !== null && (
+            <div
+              className={`flex items-center gap-3 px-5 py-1.5 rounded-2xl border-2 shadow-xl tabular-nums shrink-0 ${
+                remainingForExact === 0
+                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-[0_0_25px_rgba(52,211,153,0.35)] animate-pulse'
+                  : remainingForExact > 0
+                  ? 'bg-cyan-500/20 border-cyan-400 text-white shadow-[0_0_25px_rgba(34,211,238,0.35)]'
+                  : 'bg-red-600/20 border-red-500 text-red-300 shadow-[0_0_25px_rgba(239,68,68,0.35)]'
+              }`}
+            >
+              <span className="text-[11px] font-black uppercase tracking-[0.25em] opacity-90">
+                {remainingForExact === 0 ? 'Exact Hit' : remainingForExact > 0 ? 'Still Needs' : 'Over By'}
+              </span>
+              <span className="text-3xl md:text-4xl font-black italic leading-none">
+                {remainingForExact === 0 ? currentVisitSum : Math.abs(remainingForExact)}
+              </span>
+            </div>
+          )}
+        </div>
 
         <div
           className={`flex-1 min-h-0 w-full bg-black/60 rounded-[2rem] border-4 border-slate-800 shadow-2xl flex flex-col overflow-hidden ${
@@ -555,15 +586,21 @@ export default function HalfeertjiesPage() {
             <div className="grid grid-cols-2 gap-4">
               <button
                 onClick={() => handleStartGame(selectedSquad.length > 0 ? selectedSquad : gameState.players)}
-                className="bg-yellow-500 text-black py-4 rounded-2xl font-black text-xl hover:bg-yellow-400 transition uppercase italic"
+                className="bg-yellow-500 text-black py-4 rounded-2xl font-black text-xl hover:bg-yellow-400 transition uppercase italic cursor-pointer"
               >
                 REMATCH
               </button>
               <button
                 onClick={() => router.push('/')}
-                className="bg-slate-900 text-white border border-slate-700 py-4 rounded-2xl font-black text-xl hover:bg-red-600 transition uppercase italic"
+                className="bg-slate-900 text-white border border-slate-700 py-4 rounded-2xl font-black text-xl hover:bg-red-600 transition uppercase italic cursor-pointer"
               >
                 LOBBY
+              </button>
+              <button
+                onClick={handleChangePlayers}
+                className="col-span-2 bg-slate-800/80 text-slate-200 border border-slate-600 py-3.5 rounded-2xl font-black text-sm hover:bg-slate-700 hover:text-white transition uppercase tracking-wider italic cursor-pointer"
+              >
+                Rematch with Different Players
               </button>
             </div>
           </div>

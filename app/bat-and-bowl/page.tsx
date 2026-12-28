@@ -346,7 +346,7 @@ export default function BatAndBowlPage() {
                   onClick={handleChangePlayers}
                   className="col-span-2 bg-slate-800/80 text-slate-200 border border-slate-600 py-3.5 rounded-2xl font-black text-sm hover:bg-slate-700 hover:text-white transition uppercase tracking-wider italic cursor-pointer"
                 >
-                  Restart with Different Players
+                  Rematch with Different Players
                 </button>
               </div>
             </div>

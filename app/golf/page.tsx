@@ -42,7 +42,12 @@ export default function GolfPage() {
   };
 
   const handleStartGame = async (holes: 9 | 18) => {
+    cancelTurnHold();
     setShowHoleSelect(false);
+    setHistory([]);
+    setReactionUrl(null);
+    setRecordData(null);
+    setShowStatsOverlay(null);
     try {
       const id = await ArcadeService.createMultiplayerMatch('ARCADE_GOLF', selectedSquad.map(p => p.id));
       const initial = GolfEngine.createInitialState(selectedSquad, holes);
@@ -58,13 +63,14 @@ export default function GolfPage() {
   };
 
   const bankTurn = async () => {
-    if (!gameState || !matchId || gameState.currentVisitDarts.length === 0) return;
+    if (!gameState || !matchId || gameState.isFinished || gameState.currentVisitDarts.length === 0) return;
     setHistory((prev) => [...prev.slice(-29), gameState]);
     const playerBanking = gameState.players[gameState.currentTurnIndex];
     const bankedHole = gameState.currentHole;
     const nextState = GolfEngine.bankAndAdvance(gameState);
     
     if (nextState.isFinished) {
+      cancelTurnHold();
       void handleMatchEnd(nextState, matchId);
     } else {
       const updatedPlayer = nextState.players.find(p => p.id === playerBanking.id);
@@ -100,6 +106,18 @@ export default function GolfPage() {
     setShowStatsOverlay(null);
     setReactionUrl(null);
     void ArcadeService.saveGameState(matchId, prevSnap);
+  };
+
+  const handleChangePlayers = () => {
+    cancelTurnHold();
+    setHistory([]);
+    setReactionUrl(null);
+    setRecordData(null);
+    setShowStatsOverlay(null);
+    setMatchId(null);
+    setGameState(null);
+    setShowHoleSelect(false);
+    setShowSquadSelect(true);
   };
 
   const onThrow = async (score: number, multiplier: number, label: string) => {
@@ -197,11 +215,24 @@ export default function GolfPage() {
         </div>
       </div>
 
-      <div className="relative z-10 flex items-center justify-center px-4 md:px-8 pb-4 overflow-hidden h-full">
-        <div className={`w-full max-w-[2100px] flex items-center justify-between gap-4 h-full transition-all duration-1000 ${isPadExpanded ? 'scale-90' : 'scale-100'}`}>
-            <div className={`w-[480px] h-full flex flex-col gap-3 overflow-y-auto no-scrollbar shrink-0 py-4 transition-all duration-700 ${isPadExpanded ? 'scale-90 opacity-40' : 'scale-100'}`}>
+      <div className="relative z-10 flex items-center justify-center px-4 md:px-6 pb-2 overflow-hidden h-full min-h-0">
+        <div className={`w-full max-w-[2100px] flex items-center justify-between gap-4 md:gap-6 h-full min-h-0 transition-all duration-1000 ${isPadExpanded ? 'scale-95' : 'scale-100'}`}>
+            <div className={`w-[38vw] min-w-[420px] max-w-[740px] h-full min-h-0 flex flex-col justify-center gap-4 overflow-y-auto no-scrollbar shrink-0 py-3 transition-all duration-700 ${isPadExpanded ? 'opacity-60' : 'opacity-100'}`}>
                 {gameState.players.map((p, idx) => (
-                    <div key={p.id} className="backdrop-blur-sm rounded-[1.5rem] overflow-hidden">
+                    <div
+                      key={p.id}
+                      className={`w-full backdrop-blur-md rounded-[1.75rem] overflow-hidden flex-1 min-h-0 ${
+                        gameState.players.length === 1
+                          ? gameState.totalHoles === 18
+                            ? 'max-h-[78%]'
+                            : 'max-h-[62%]'
+                          : gameState.players.length === 2
+                          ? gameState.totalHoles === 18
+                            ? 'max-h-[48%]'
+                            : 'max-h-[46%]'
+                          : 'min-h-[160px]'
+                      }`}
+                    >
                         <GolfScorecard player={p} totalHoles={gameState.totalHoles} isActive={idx === gameState.currentTurnIndex} />
                     </div>
                 ))}
@@ -220,19 +251,19 @@ export default function GolfPage() {
                   className={`transition-all duration-500 flex items-center justify-center shrink-0 ${
                     isPadExpanded
                       ? 'h-[min(42vh,400px)] w-[min(42vh,400px)]'
-                      : 'h-[min(60vh,600px)] w-[min(60vh,600px)]'
+                      : 'h-[min(58vh,580px)] w-[min(58vh,580px)]'
                   }`}
                 >
                     <VisualDartboard lastDarts={gameState.currentVisitDarts} highlight={gameState.currentHole} />
                 </div>
             </div>
 
-            <div className={`p-6 rounded-[3rem] border-4 transition-all w-64 flex flex-col items-center justify-center bg-black/40 backdrop-blur-md border-emerald-500/30 shrink-0 ${isPadExpanded ? 'scale-90 opacity-30' : 'scale-100'}`}>
+            <div className={`p-5 rounded-[3rem] border-4 transition-all w-52 xl:w-64 flex flex-col items-center justify-center bg-black/50 backdrop-blur-md border-emerald-500/30 shrink-0 ${isPadExpanded ? 'scale-90 opacity-30' : 'scale-100'}`}>
                 <p className="text-emerald-400 font-black uppercase text-[10px] tracking-widest mb-1">Target</p>
-                <div className="text-[10rem] font-black leading-none italic text-white drop-shadow-[0_0_50px_rgba(16,185,129,0.3)] tabular-nums">{gameState.currentHole}</div>
+                <div className="text-[8rem] xl:text-[10rem] font-black leading-none italic text-white drop-shadow-[0_0_50px_rgba(16,185,129,0.3)] tabular-nums">{gameState.currentHole}</div>
                 {pendingScore !== null && (
                     <div className="mt-4 p-4 bg-white/5 border border-white/10 rounded-2xl text-center w-full animate-pulse shadow-2xl">
-                        <p className={`text-6xl font-black italic ${pendingScore <= 0 ? 'text-emerald-400' : 'text-red-500'}`}>{GolfEngine.formatGolfScore(pendingScore)}</p>
+                        <p className={`text-5xl xl:text-6xl font-black italic ${pendingScore <= 0 ? 'text-emerald-400' : 'text-red-500'}`}>{GolfEngine.formatGolfScore(pendingScore)}</p>
                         <p className="text-[8px] font-black text-slate-500 uppercase mt-2 italic">Last Throw</p>
                     </div>
                 )}
@@ -240,22 +271,24 @@ export default function GolfPage() {
         </div>
       </div>
 
-      <div className="w-full flex justify-center z-30">
-          <ArcadeNumpad
-            activeGooierName={currentPlayer.username}
-            dartsThrownCount={gameState.currentVisitDarts.length}
-            lastDarts={gameState.currentVisitDarts}
-            dartsStatus={dartsStatus}
-            canUndo={history.length > 0}
-            awaitingTakeout={isHoldingTurn || gameState.currentVisitDarts.length >= 3}
-            onUndo={handleUndo}
-            onThrow={onThrow}
-            onEndTurn={advanceImmediately}
-            onToggle={setIsPadExpanded}
-            color="#10b981"
-            showGolfHazards={true}
-          />
-      </div>
+      {!gameState.isFinished && (
+        <div className="w-full flex justify-center z-30">
+            <ArcadeNumpad
+              activeGooierName={currentPlayer.username}
+              dartsThrownCount={gameState.currentVisitDarts.length}
+              lastDarts={gameState.currentVisitDarts}
+              dartsStatus={dartsStatus}
+              canUndo={history.length > 0}
+              awaitingTakeout={isHoldingTurn || gameState.currentVisitDarts.length >= 3}
+              onUndo={handleUndo}
+              onThrow={onThrow}
+              onEndTurn={advanceImmediately}
+              onToggle={setIsPadExpanded}
+              color="#10b981"
+              showGolfHazards={true}
+            />
+        </div>
+      )}
 
       {showStatsOverlay && (
         <div className="fixed inset-0 z-[10000] flex items-center justify-center p-12 bg-black/90 backdrop-blur-2xl">
@@ -268,6 +301,41 @@ export default function GolfPage() {
            </div>
         </div>
       )}
+
+      {gameState.isFinished && !recordData && (() => {
+        const standings = [...gameState.players].sort((a, b) => a.totalScore - b.totalScore);
+        const winner = gameState.players.find(p => p.id === gameState.winnerId) ?? standings[0];
+        return (
+          <div className="fixed inset-0 z-[1000] bg-black/95 flex items-center justify-center p-6 animate-in zoom-in">
+            <div className="relative bg-[#0a0a1a] border-4 border-emerald-500 p-10 rounded-[3rem] max-w-2xl w-full text-center shadow-2xl">
+              <p className="text-xs font-black text-emerald-400 uppercase tracking-[0.4em] mb-2">{gameState.totalHoles} Holes Complete</p>
+              <h2 className="text-6xl font-black italic text-emerald-400 uppercase mb-6 tracking-tighter">WINNER!</h2>
+              <img src={winner.avatar_url} className="w-32 h-32 rounded-full border-4 border-emerald-400 mx-auto mb-4 object-cover bg-black shadow-2xl" alt={winner.username} />
+              <p className="text-4xl font-black text-white uppercase italic mb-2">{winner.username}</p>
+              <p className="text-4xl font-black text-emerald-400 tabular-nums mb-6">{GolfEngine.formatGolfScore(winner.totalScore)}</p>
+              {standings.length > 1 && (
+                <div className="bg-black/50 border border-white/10 rounded-2xl p-4 mb-8 space-y-2 text-left">
+                  {standings.map((p, idx) => (
+                    <div key={p.id} className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-white/5">
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs font-black text-emerald-400 w-5">#{idx + 1}</span>
+                        <img src={p.avatar_url} className="w-8 h-8 rounded-full object-cover bg-black" alt="" />
+                        <span className="font-black uppercase text-sm">{p.username}</span>
+                      </div>
+                      <span className="font-black text-lg tabular-nums text-emerald-300">{GolfEngine.formatGolfScore(p.totalScore)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-4">
+                <button onClick={() => handleStartGame(gameState.totalHoles)} className="bg-emerald-500 text-black py-4 rounded-2xl font-black text-xl hover:bg-emerald-400 transition uppercase italic cursor-pointer">Rematch</button>
+                <button onClick={() => router.push('/')} className="bg-slate-900 text-white border border-slate-700 py-4 rounded-2xl font-black text-xl hover:bg-red-600 transition uppercase italic cursor-pointer">Lobby</button>
+                <button onClick={handleChangePlayers} className="col-span-2 bg-slate-800/80 text-slate-200 border border-slate-600 py-3.5 rounded-2xl font-black text-sm hover:bg-slate-700 hover:text-white transition uppercase tracking-wider italic cursor-pointer">Rematch with Different Players</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <ReactionOverlay url={reactionUrl} onFinished={() => setReactionUrl(null)} />
       <NewRecordModal show={!!recordData} type={recordData?.type} value={recordData?.value} playerName={recordData?.name} />

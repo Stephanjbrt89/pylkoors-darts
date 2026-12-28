@@ -163,9 +163,28 @@ export default function X01PlayTest() {
     setShowTargetSelect(true);
   };
 
+  const handleChangePlayers = () => {
+    cancelTurnHold();
+    matchIdRef.current = null;
+    isWinRef.current = false;
+    dartsThrownRef.current = [];
+    hasActiveVisitRef.current = false;
+    setMatchId(null);
+    setIsWin(false);
+    setHistory([]);
+    setReactionUrl(null);
+    setRecordData(null);
+    setShowTargetSelect(false);
+    setShowSquadSelect(true);
+  };
+
   const handleStartGame = async (selectedTarget: number) => {
+    cancelTurnHold();
     setTargetScore(selectedTarget);
     setShowTargetSelect(false);
+    setHistory([]);
+    setReactionUrl(null);
+    setRecordData(null);
     const initialScores: Record<string, number> = {};
     const initialStats: Record<string, { totalScored: number, dartCount: number }> = {};
     activePlayersRef.current.forEach(p => { 
@@ -415,11 +434,15 @@ export default function X01PlayTest() {
                   <img src={activeUser?.avatar_url} className="w-56 h-56 rounded-full border-8 border-blue-500 shadow-2xl mb-8 object-cover bg-black" alt="" />
                   <p className="text-5xl font-black text-white uppercase italic tracking-tighter">{activeUser?.username} Dominates</p>
               </div>
-              <div className="flex items-center gap-4">
+              <div className="flex flex-col items-center gap-4 w-full max-w-xl">
+                <div className="grid grid-cols-2 gap-4 w-full">
+                  <button onClick={() => handleStartGame(targetScore)} className="bg-white text-black py-4 rounded-2xl font-black text-xl hover:bg-blue-400 transition shadow-lg uppercase italic cursor-pointer">Rematch</button>
+                  <button onClick={() => router.push('/')} className="bg-slate-900 text-white border border-slate-700 py-4 rounded-2xl font-black text-xl hover:bg-red-600 transition shadow-lg uppercase italic cursor-pointer">Lobby</button>
+                </div>
+                <button onClick={handleChangePlayers} className="w-full bg-slate-800/80 text-slate-200 border border-slate-600 py-3.5 rounded-2xl font-black text-sm hover:bg-slate-700 hover:text-white transition uppercase tracking-wider italic cursor-pointer">Rematch with Different Players</button>
                 {history.length > 0 && (
-                  <button onClick={handleUndo} className="bg-amber-500/20 border-2 border-amber-400 text-amber-300 px-10 py-6 rounded-full font-black text-2xl hover:bg-amber-500/30 transition shadow-lg uppercase italic tracking-tighter">Undo Last Dart</button>
+                  <button onClick={handleUndo} className="w-full bg-amber-500/20 border-2 border-amber-400 text-amber-300 py-3 rounded-2xl font-black text-lg hover:bg-amber-500/30 transition shadow-lg uppercase italic tracking-tighter cursor-pointer">Undo Last Dart</button>
                 )}
-                <button onClick={() => window.location.reload()} className="bg-white text-black px-16 py-6 rounded-full font-black text-2xl hover:scale-110 transition shadow-lg uppercase italic tracking-tighter">Rematch</button>
               </div>
           </div>
       )}
