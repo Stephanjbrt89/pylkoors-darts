@@ -49,6 +49,10 @@ export const KillerEngine = {
     pendingChoice: null
   }),
 
+  isTargetDead: (state: KillerState, target: string): boolean => {
+    return state.players.length > 1 && state.players.every(p => p.hits[target] >= 3);
+  },
+
   getTargetOptions: (state: KillerState, dart: Dart): string[] => {
     const options: string[] = [];
     const val = dart.score;
@@ -62,7 +66,7 @@ export const KillerEngine = {
     if (dart.multiplier === 2 && canUseMultiplierRow) options.push('D');
     if (dart.multiplier === 3 && canUseMultiplierRow) options.push('T');
 
-    return options;
+    return options.filter(opt => !KillerEngine.isTargetDead(state, opt));
   },
 
   handleThrow: (state: KillerState, dart: Dart): KillerState => {

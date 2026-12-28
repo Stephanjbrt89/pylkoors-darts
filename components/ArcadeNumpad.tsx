@@ -61,6 +61,7 @@ export const ArcadeNumpad = ({
       onThrow(score, multiplier, `${multiplier === 3 ? 'T' : multiplier === 2 ? 'D' : 'S'}${score}`);
     }
     setPendingNum("");
+    setIsExpanded(false);
   };
 
   const handleUndoClick = (e?: React.MouseEvent) => {
@@ -136,6 +137,7 @@ export const ArcadeNumpad = ({
 
       if (key === 'Enter' && pendingNum.length === 0 && (awaitingTakeout || dartsThrownCount >= 3)) {
         e.preventDefault();
+        setIsExpanded(false);
         onEndTurn();
         return;
       }
@@ -234,6 +236,7 @@ export const ArcadeNumpad = ({
             onClick={(e) => {
               e.stopPropagation();
               setPendingNum('');
+              setIsExpanded(false);
               onEndTurn();
             }}
             className={`text-[10px] font-black uppercase px-3.5 py-1.5 rounded-lg border transition-all cursor-pointer ${
