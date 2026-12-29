@@ -34,11 +34,39 @@ import json, os, time, requests, websocket
 PYLKOORS_URL = os.getenv("PYLKOORS_URL", "${endpointUrl}")
 BOARD_ID = os.getenv("AUTODARTS_BOARD_ID", "${activeBoardId}")
 WEBHOOK_SECRET = os.getenv("AUTODARTS_WEBHOOK_SECRET", "")
+AUTODARTS_API = os.getenv("AUTODARTS_API", "http://127.0.0.1:3180").rstrip("/")
 AUTODARTS_WS = os.getenv("AUTODARTS_WS", "ws://127.0.0.1:3180/api/events")
+AUTO_START_BOARD = os.getenv("AUTO_START_BOARD", "1") == "1"
+FORCE_BOARD_CYCLE = os.getenv("FORCE_BOARD_CYCLE", "0") == "1"
 
 sent_throw_count = 0
 max_throws_seen = 0
 pulling_darts = False
+
+def ensure_board_started(force_cycle=False):
+    if not AUTO_START_BOARD:
+        return
+    try:
+        if force_cycle:
+            print("[BRIDGE] Cycling Autodarts board (stop -> start)...", flush=True)
+            requests.put(f"{AUTODARTS_API}/api/stop", timeout=5)
+            time.sleep(2)
+            r = requests.put(f"{AUTODARTS_API}/api/start", timeout=5)
+            print(f"[BRIDGE] Board start -> {r.status_code}", flush=True)
+            return
+
+        r = requests.get(f"{AUTODARTS_API}/api/state", timeout=3)
+        if r.status_code != 200:
+            return
+        state = r.json() or {}
+        status = str(state.get("status", "")).lower()
+        connected = state.get("connected", True)
+        if status in ("stopped", "idle", "") or not connected:
+            print(f"[BRIDGE] Board status is '{status or 'unknown'}' — starting board...", flush=True)
+            sr = requests.put(f"{AUTODARTS_API}/api/start", timeout=5)
+            print(f"[BRIDGE] Board start -> {sr.status_code}", flush=True)
+    except Exception as e:
+        print(f"[BRIDGE] Board start check skipped: {e}", flush=True)
 
 def post_event(payload):
     payload["boardId"] = BOARD_ID
@@ -105,8 +133,12 @@ def on_message(ws, raw):
         if sent_throw_count >= 3:
             pulling_darts = True
 
+# Ensure the board starts automatically on cold boot
+did_initial_cycle = False
 while True:
     try:
+        ensure_board_started(force_cycle=FORCE_BOARD_CYCLE and not did_initial_cycle)
+        did_initial_cycle = True
         print(f"[BRIDGE] Connecting to {AUTODARTS_WS} -> {PYLKOORS_URL}", flush=True)
         ws = websocket.WebSocketApp(AUTODARTS_WS, on_message=on_message)
         ws.run_forever(ping_interval=15, ping_timeout=5)
