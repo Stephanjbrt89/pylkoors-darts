@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useRef, useState } from 'react';
 import { BrandyEngine, type BrandyState } from '@/lib/engines/brandy';
 import { ArcadeService } from '@/lib/services/arcadeService';
 import { MatchService } from '@/lib/services/matchService';
@@ -8,7 +8,6 @@ import { StatsService } from '@/lib/services/statsService';
 import { SoundService } from '@/lib/services/soundService';
 import { GifService } from '@/lib/services/gifService';
 import { SquadSelect } from '@/components/SquadSelect';
-import { ArcadeLogo } from '@/components/ArcadeLogo';
 import { GameInfo } from '@/components/GameInfo';
 import { ArcadeNumpad } from '@/components/ArcadeNumpad';
 import { VisitDartsBar } from '@/components/VisitDartsBar';
@@ -20,18 +19,32 @@ import { useTurnHold } from '@/lib/hooks/useTurnHold';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
+type SquadMember = { id: string; username: string; avatar_url: string };
+
 export default function BrandySpecialPage() {
   const [matchId, setMatchId] = useState<string | null>(null);
   const [gameState, setGameState] = useState<BrandyState | null>(null);
   const [showSquadSelect, setShowSquadSelect] = useState(true);
   const [reactionUrl, setReactionUrl] = useState<string | null>(null);
-  const [recordData, setRecordData] = useState<any>(null);
-  const [selectedSquad, setSelectedSquad] = useState<Array<{ id: string; username: string; avatar_url: string }>>([]);
+  const [recordData, setRecordData] = useState<{ type: string; value: number; name: string } | null>(null);
+  const [selectedSquad, setSelectedSquad] = useState<SquadMember[]>([]);
   const [isPadExpanded, setIsPadExpanded] = useState(false);
   const [history, setHistory] = useState<BrandyState[]>([]);
+  const matchIdRef = useRef<string | null>(null);
+  const gameStateRef = useRef<BrandyState | null>(null);
   const router = useRouter();
 
-  const handleStartGame = async (selectedPlayers: any[]) => {
+  const syncMatchId = (id: string | null) => {
+    matchIdRef.current = id;
+    setMatchId(id);
+  };
+
+  const syncGameState = (state: BrandyState | null) => {
+    gameStateRef.current = state;
+    setGameState(state);
+  };
+
+  const handleStartGame = async (selectedPlayers: SquadMember[]) => {
     cancelTurnHold();
     setShowSquadSelect(false);
     setSelectedSquad(selectedPlayers);
@@ -48,8 +61,8 @@ export default function BrandySpecialPage() {
       // The Engine now handles the random starting index on creation
       const initial = BrandyEngine.createInitialState(cleaned);
       
-      setMatchId(id);
-      setGameState(initial);
+      syncMatchId(id);
+      syncGameState(initial);
       await ArcadeService.saveGameState(id, initial);
       
       // No SoundService.play() here to ensure a silent start as requested
@@ -59,11 +72,13 @@ export default function BrandySpecialPage() {
   };
 
   const advanceTurn = () => {
-    if (!gameState || !matchId || gameState.phase !== 'PLAY' || gameState.isFinished) return;
-    setHistory((prev) => [...prev.slice(-29), gameState]);
-    const nextState = BrandyEngine.endTurn(gameState);
-    setGameState(nextState);
-    void ArcadeService.saveGameState(matchId, nextState);
+    const current = gameStateRef.current;
+    const activeMatchId = matchIdRef.current;
+    if (!current || !activeMatchId || current.phase !== 'PLAY' || current.isFinished) return;
+    setHistory((prev) => [...prev.slice(-29), current]);
+    const nextState = BrandyEngine.endTurn(current);
+    syncGameState(nextState);
+    void ArcadeService.saveGameState(activeMatchId, nextState);
   };
 
   const {
@@ -76,13 +91,14 @@ export default function BrandySpecialPage() {
   } = useTurnHold(advanceTurn);
 
   const handleUndo = () => {
-    if (history.length === 0 || !matchId) return;
+    const activeMatchId = matchIdRef.current;
+    if (history.length === 0 || !activeMatchId) return;
     cancelTurnHold();
     const prevSnap = history[history.length - 1];
     setHistory((prev) => prev.slice(0, -1));
-    setGameState(prevSnap);
+    syncGameState(prevSnap);
     setReactionUrl(null);
-    void ArcadeService.saveGameState(matchId, prevSnap);
+    void ArcadeService.saveGameState(activeMatchId, prevSnap);
   };
 
   const handleChangePlayers = () => {
@@ -90,21 +106,36 @@ export default function BrandySpecialPage() {
     setHistory([]);
     setReactionUrl(null);
     setRecordData(null);
-    setMatchId(null);
-    setGameState(null);
+    syncMatchId(null);
+    syncGameState(null);
     setShowSquadSelect(true);
   };
 
   const handleEndTurn = () => {
-    if (!gameState || !matchId || gameState.phase !== 'PLAY' || gameState.isFinished) return;
+    const current = gameStateRef.current;
+    const activeMatchId = matchIdRef.current;
+    if (!current || !activeMatchId || current.phase !== 'PLAY' || current.isFinished) return;
     advanceImmediately();
   };
 
   const onThrow = async (score: number, multiplier: number, label: string) => {
-    if (!gameState || !matchId || gameState.phase !== 'PLAY' || gameState.isFinished || isHoldingRef.current || gameState.turnLocked || gameState.dartsThrown.length >= 3) return;
-    setHistory((prev) => [...prev.slice(-29), gameState]);
+    const current = gameStateRef.current;
+    const activeMatchId = matchIdRef.current;
+    if (
+      !current ||
+      !activeMatchId ||
+      current.phase !== 'PLAY' ||
+      current.isFinished ||
+      isHoldingRef.current ||
+      current.turnLocked ||
+      current.dartsThrown.length >= 3
+    ) {
+      return;
+    }
+    setHistory((prev) => [...prev.slice(-29), current]);
     
-    const nextState = BrandyEngine.handleThrow(gameState, { score, multiplier, raw: label });
+    const nextState = BrandyEngine.handleThrow(current, { score, multiplier, raw: label });
+    syncGameState(nextState);
 
     if (nextState.lastActionType === 'OVERPOUR') {
       SoundService.play('bust');
@@ -118,30 +149,42 @@ export default function BrandySpecialPage() {
       cancelTurnHold();
       SoundService.play('win');
       setReactionUrl(GifService.getRandomGifUrl('WINNER'));
-      await MatchService.finishMatch(matchId, nextState.winnerId);
+      await MatchService.finishMatch(activeMatchId, nextState.winnerId);
       const winner = nextState.players.find(p => p.id === nextState.winnerId);
       if (winner) {
-        await StatsService.updateRecord('ARCADE_BRANDY', 'FEWEST_DARTS', winner.id, winner.totalDarts, matchId);
+        await StatsService.updateRecord('ARCADE_BRANDY', 'FEWEST_DARTS', winner.id, winner.totalDarts, activeMatchId);
       }
     } else if (nextState.turnLocked || nextState.dartsThrown.length >= 3) {
       markTurnComplete();
     }
-    setGameState(nextState);
-    await ArcadeService.saveGameState(matchId, nextState);
+    await ArcadeService.saveGameState(activeMatchId, nextState);
   };
 
   useAutodarts({
-    enabled: !!matchId && gameState?.phase === 'PLAY' && !gameState?.isFinished,
+    enabled: !gameState?.isFinished,
     matchId: matchId || undefined,
     onThrow: (dart) => {
-      if (!isHoldingRef.current && (!gameState || (!gameState.turnLocked && gameState.dartsThrown.length < 3))) {
+      const current = gameStateRef.current;
+      if (
+        current &&
+        matchIdRef.current &&
+        current.phase === 'PLAY' &&
+        !current.isFinished &&
+        !isHoldingRef.current &&
+        !current.turnLocked &&
+        current.dartsThrown.length < 3
+      ) {
         void onThrow(dart.score, dart.multiplier, dart.raw);
       }
     },
     onTakeout: () => {
-      if (gameState && gameState.dartsThrown.length > 0 && !gameState.isFinished) {
+      const current = gameStateRef.current;
+      if (current && current.phase === 'PLAY' && current.dartsThrown.length > 0 && !current.isFinished) {
         requestTakeoutAdvance();
       }
+    },
+    onReset: () => {
+      handleUndo();
     },
   });
 
@@ -366,7 +409,9 @@ export default function BrandySpecialPage() {
       )}
 
       <ReactionOverlay url={reactionUrl} onFinished={() => setReactionUrl(null)} />
-      <NewRecordModal show={!!recordData} type={recordData?.type} value={recordData?.value} playerName={recordData?.name} />
+      {recordData && (
+        <NewRecordModal show={true} type={recordData.type} value={recordData.value} playerName={recordData.name} />
+      )}
     </main>
   );
 }
