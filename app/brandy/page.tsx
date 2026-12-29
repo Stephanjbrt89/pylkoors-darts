@@ -159,16 +159,33 @@ export default function BrandySpecialPage() {
   const currentPlayer = gameState.players[gameState.currentTurnIndex];
   const targetMl = gameState.targetMl || 500;
   const mlNeeded = Math.max(0, targetMl - currentPlayer.currentGlassMl);
-  const ptsNeeded = mlNeeded / 10;
-  const ptsNeededLabel = Number.isInteger(ptsNeeded) ? String(ptsNeeded) : ptsNeeded.toFixed(1);
+  const lowPts = Math.floor(mlNeeded / 10);
+  const highPts = Math.ceil(mlNeeded / 10);
+  const ptsNeededLabel =
+    mlNeeded % 10 === 0
+      ? String(lowPts)
+      : lowPts >= 1
+        ? `${lowPts} OR ${highPts}`
+        : `${highPts}`;
+  const formatSingleDart = (pts: number): string | null => {
+    if (pts >= 1 && pts <= 20) return `S${pts}`;
+    if (pts === 25) return 'SBULL';
+    if (pts === 50) return 'BULL';
+    if (pts > 20 && pts <= 40 && pts % 2 === 0) return `D${pts / 2}`;
+    if (pts > 20 && pts <= 60 && pts % 3 === 0) return `T${pts / 3}`;
+    return null;
+  };
   const getCapCallout = (neededMl: number): string | null => {
-    if (neededMl <= 0 || neededMl % 10 !== 0) return null;
-    const pts = neededMl / 10;
-    if (pts <= 20) return `HIT S${pts} TO CAP`;
-    if (pts === 25) return 'HIT SBULL TO CAP';
-    if (pts === 50) return 'HIT BULL TO CAP';
-    if (pts <= 40 && pts % 2 === 0) return `HIT D${pts / 2} TO CAP`;
-    if (pts <= 60 && pts % 3 === 0) return `HIT T${pts / 3} TO CAP`;
+    if (neededMl <= 0) return null;
+    if (neededMl % 10 === 0) {
+      const dart = formatSingleDart(neededMl / 10);
+      return dart ? `HIT ${dart} TO CAP` : null;
+    }
+    const lowDart = lowPts >= 1 ? formatSingleDart(lowPts) : null;
+    const highDart = highPts >= 1 ? formatSingleDart(highPts) : null;
+    if (lowDart && highDart) return `HIT ${lowDart} OR ${highDart} TO CAP`;
+    if (highDart) return `HIT ${highDart} TO CAP`;
+    if (lowDart) return `HIT ${lowDart} TO CAP`;
     return null;
   };
   const assistTarget = getCapCallout(mlNeeded);

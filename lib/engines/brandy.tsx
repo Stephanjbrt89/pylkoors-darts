@@ -63,15 +63,18 @@ export const BrandyEngine = {
     currentPlayer.totalDarts += 1;
     newState.lastActionSummary = null;
 
-    if (newVolume > state.targetMl) {
-      currentPlayer.currentGlassMl = Math.floor(currentPlayer.currentGlassMl / 2);
-      newState.lastActionSummary = `OVERPOUR! Glass halved to ${currentPlayer.currentGlassMl}ml`;
-      newState.lastActionType = 'OVERPOUR';
-    } 
-    else if (newVolume === state.targetMl) {
+    const isExactCap = newVolume === state.targetMl;
+    const isFuzzyCap =
+      mlAdded > 0 &&
+      (state.targetMl - currentPlayer.currentGlassMl) % 10 !== 0 &&
+      Math.abs(newVolume - state.targetMl) < 10;
+
+    if (isExactCap || isFuzzyCap) {
       currentPlayer.completedGlasses += 1;
       currentPlayer.currentGlassMl = 0;
-      newState.lastActionSummary = `CAPPED! Glass #${currentPlayer.completedGlasses} complete!`;
+      newState.lastActionSummary = isExactCap
+        ? `CAPPED! Glass #${currentPlayer.completedGlasses} complete!`
+        : `CAPPED! (${newVolume}ml accepted for ${state.targetMl}ml) Glass #${currentPlayer.completedGlasses} complete!`;
       newState.lastActionType = 'CAP';
 
       if (currentPlayer.completedGlasses === state.totalGlasses) {
@@ -79,6 +82,11 @@ export const BrandyEngine = {
         newState.winnerId = currentPlayer.id;
         newState.phase = 'FINISHED';
       }
+    } 
+    else if (newVolume > state.targetMl) {
+      currentPlayer.currentGlassMl = Math.floor(currentPlayer.currentGlassMl / 2);
+      newState.lastActionSummary = `OVERPOUR! Glass halved to ${currentPlayer.currentGlassMl}ml`;
+      newState.lastActionType = 'OVERPOUR';
     } 
     else {
       currentPlayer.currentGlassMl = newVolume;
