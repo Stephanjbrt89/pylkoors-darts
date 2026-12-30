@@ -2,10 +2,12 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
-import { Maximize2, Check, UserPlus } from 'lucide-react';
+import { Maximize2, UserPlus } from 'lucide-react';
 import { ProfileService, type PlayerProfile } from '../../lib/services/profileService';
 import { PlayerStatsModal } from '../../components/PlayerStatsModal';
 import {
+  ARCADE_SELECT_BG,
+  ArcadePortraitTile,
   PylkoorsArcadeTitle,
   SelectGooierTitle,
   getFighterSpriteUrl,
@@ -155,7 +157,7 @@ export default function PlayersPage() {
   );
 
   return (
-    <main className="min-h-screen bg-[#08080a] bg-[radial-gradient(ellipse_at_top,rgba(56,52,48,0.42),#08080a_52%,#020203_100%)] text-white px-4 py-6 sm:px-8 sm:py-8 overflow-x-hidden">
+    <main className={`min-h-screen ${ARCADE_SELECT_BG} text-white px-4 py-6 sm:px-8 sm:py-8 overflow-x-hidden`}>
       <div className="mx-auto flex w-full max-w-4xl flex-col items-center">
         {/* Top bar */}
         <div className="mb-4 flex w-full max-w-[680px] items-center justify-between gap-3">
@@ -198,50 +200,17 @@ export default function PlayersPage() {
               {players.map((p, index) => {
                 const isCurrentPilot = activePilotId === String(p.id);
                 return (
-                  <div
+                  <ArcadePortraitTile
                     key={p.id}
-                    className={`group relative aspect-square overflow-hidden rounded-xl border-[4px] sm:border-[5px] bg-black transition-all duration-150 ${
-                      isCurrentPilot
-                        ? 'border-amber-400 ring-[3px] ring-red-600 shadow-[0_0_24px_rgba(245,158,11,0.45)] z-10'
-                        : 'border-white shadow-[0_6px_18px_rgba(0,0,0,0.85)] hover:border-amber-300 hover:scale-[1.03] hover:z-10'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setSelectedPlayerForStats(p)}
-                      className="block h-full w-full cursor-pointer focus:outline-none"
-                    >
-                      <img
-                        src={String(p.avatar_url || '/avatars/1.jpg')}
-                        alt={String(p.username)}
-                        className="h-full w-full object-cover object-top transition-transform duration-200 group-hover:scale-105"
-                      />
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/65 to-transparent px-2 pt-5 pb-1.5 text-center">
-                        <p className="truncate font-arcade text-sm sm:text-base font-black italic uppercase tracking-wide text-white drop-shadow-[0_2px_4px_rgba(0,0,0,1)]">
-                          {String(p.username)}
-                        </p>
-                      </div>
-                    </button>
-
-                    {isCurrentPilot && (
-                      <div className="pointer-events-none absolute top-1.5 left-1.5 rounded-sm border-2 border-black bg-amber-400 px-1.5 py-0.5 font-arcade text-xs font-black italic leading-none text-black shadow">
-                        1P
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setRosterLightboxIndex(index);
-                      }}
-                      title={`Enlarge ${p.username}`}
-                      aria-label={`Enlarge ${p.username}`}
-                      className="absolute top-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-md border-2 border-white/85 bg-black/75 text-white opacity-90 transition hover:scale-110 hover:border-amber-400 hover:bg-amber-400 hover:text-black hover:opacity-100 cursor-pointer"
-                    >
-                      <Maximize2 className="h-3.5 w-3.5" strokeWidth={2.75} />
-                    </button>
-                  </div>
+                    imageUrl={String(p.avatar_url || '/avatars/1.jpg')}
+                    alt={String(p.username)}
+                    label={String(p.username)}
+                    isSelected={isCurrentPilot}
+                    badgeText={isCurrentPilot ? '1P' : undefined}
+                    enlargeLabel={`Enlarge ${p.username}`}
+                    onSelect={() => setSelectedPlayerForStats(p)}
+                    onEnlarge={() => setRosterLightboxIndex(index)}
+                  />
                 );
               })}
             </div>
@@ -278,51 +247,20 @@ export default function PlayersPage() {
             {LOCAL_AVATARS.map((avatar, index) => {
               const isSelected = selectedAvatar === avatar.url;
               return (
-                <div
+                <ArcadePortraitTile
                   key={avatar.id}
-                  className={`group relative aspect-square overflow-hidden rounded-xl border-[4px] sm:border-[5px] bg-black transition-all duration-150 ${
-                    isSelected
-                      ? 'border-amber-400 ring-[3px] ring-red-600 shadow-[0_0_24px_rgba(245,158,11,0.5)] scale-[1.02] z-10'
-                      : 'border-white shadow-[0_6px_18px_rgba(0,0,0,0.85)] hover:border-amber-300 hover:scale-[1.03] hover:z-10'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedAvatar(avatar.url);
-                      setAvatarLightboxIndex(index);
-                    }}
-                    aria-pressed={isSelected}
-                    aria-label={`Select and enlarge ${avatar.label}`}
-                    className="block h-full w-full cursor-pointer focus:outline-none"
-                  >
-                    <img
-                      src={avatar.url}
-                      alt={avatar.label}
-                      className="h-full w-full object-cover object-top transition-transform duration-200 group-hover:scale-105"
-                    />
-                  </button>
-
-                  {isSelected && (
-                    <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-0.5 rounded-sm border-2 border-black bg-amber-400 px-1.5 py-0.5 font-arcade text-[11px] font-black italic leading-none text-black shadow">
-                      <Check className="h-3 w-3" strokeWidth={4} />
-                      PICK
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setAvatarLightboxIndex(index);
-                    }}
-                    title={`Enlarge ${avatar.label}`}
-                    aria-label={`Enlarge ${avatar.label}`}
-                    className="absolute top-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-md border-2 border-white/85 bg-black/75 text-white opacity-90 transition hover:scale-110 hover:border-amber-400 hover:bg-amber-400 hover:text-black hover:opacity-100 cursor-pointer"
-                  >
-                    <Maximize2 className="h-3.5 w-3.5" strokeWidth={2.75} />
-                  </button>
-                </div>
+                  imageUrl={avatar.url}
+                  alt={avatar.label}
+                  isSelected={isSelected}
+                  badgeText={isSelected ? 'PICK' : undefined}
+                  showCheck
+                  enlargeLabel={`Enlarge ${avatar.label}`}
+                  onSelect={() => {
+                    setSelectedAvatar(avatar.url);
+                    setAvatarLightboxIndex(index);
+                  }}
+                  onEnlarge={() => setAvatarLightboxIndex(index)}
+                />
               );
             })}
           </div>

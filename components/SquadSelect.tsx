@@ -3,9 +3,11 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import { Maximize2, UserPlus, Check, X } from 'lucide-react';
+import { UserPlus, X } from 'lucide-react';
 import { ProfileService, type PlayerProfile } from '../lib/services/profileService';
 import {
+  ARCADE_SELECT_BG,
+  ArcadePortraitTile,
   PylkoorsArcadeTitle,
   SelectGooierTitle,
   getFighterSpriteUrl,
@@ -143,7 +145,7 @@ export const SquadSelect = ({
   );
 
   return (
-    <div className="fixed inset-0 z-[100] overflow-y-auto bg-[#08080a] bg-[radial-gradient(ellipse_at_top,rgba(56,52,48,0.42),#08080a_58%,#020203_100%)] text-white">
+    <div className={`fixed inset-0 z-[100] overflow-y-auto ${ARCADE_SELECT_BG} text-white`}>
       <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col items-center justify-center px-4 py-6 sm:px-6 sm:py-8">
         {/* Top subtle bar */}
         <div className="mb-3 flex w-full max-w-[660px] items-center justify-between gap-3">
@@ -155,7 +157,7 @@ export const SquadSelect = ({
             </span>
           </div>
           <Link
-            href="/players"
+            href="/players#new-gooier"
             className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-950/80 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-zinc-200 transition hover:border-amber-400 hover:text-amber-300"
           >
             <UserPlus className="h-3.5 w-3.5" />
@@ -179,59 +181,19 @@ export const SquadSelect = ({
                 const lockedOut = isSquadFull && !isSelected && maxPlayers > 1;
 
                 return (
-                  <div
+                  <ArcadePortraitTile
                     key={player.id}
-                    className={`group relative aspect-square overflow-hidden rounded-xl border-[4px] sm:border-[5px] bg-black transition-all duration-150 ${
-                      isSelected
-                        ? 'border-amber-400 ring-[3px] ring-red-600 shadow-[0_0_24px_rgba(245,158,11,0.5)] scale-[1.02] z-10'
-                        : lockedOut
-                        ? 'border-white/45 opacity-45 hover:opacity-75'
-                        : 'border-white shadow-[0_6px_18px_rgba(0,0,0,0.85)] hover:border-amber-300 hover:scale-[1.03] hover:z-10'
-                    }`}
-                  >
-                    {/* Main click target toggles player selection */}
-                    <button
-                      type="button"
-                      onClick={() => togglePlayer(player)}
-                      aria-pressed={isSelected}
-                      aria-label={`${isSelected ? 'Remove' : 'Select'} ${player.username}`}
-                      className="block h-full w-full cursor-pointer focus:outline-none"
-                    >
-                      <img
-                        src={String(player.avatar_url || '/avatars/1.jpg')}
-                        alt={String(player.username)}
-                        className="h-full w-full object-cover object-top transition-transform duration-200 group-hover:scale-105"
-                      />
-                      {/* Bottom scrim with name */}
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/65 to-transparent px-2 pt-5 pb-1.5 text-center">
-                        <p className="truncate font-arcade text-sm sm:text-base font-black italic uppercase tracking-wide text-white drop-shadow-[0_2px_4px_rgba(0,0,0,1)]">
-                          {player.username}
-                        </p>
-                      </div>
-                    </button>
-
-                    {/* Player slot badge (1P, 2P, ...) */}
-                    {isSelected && (
-                      <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-0.5 rounded-sm border-2 border-black bg-amber-400 px-1.5 py-0.5 font-arcade text-xs sm:text-sm font-black italic leading-none text-black shadow">
-                        <Check className="h-3 w-3" strokeWidth={4} />
-                        {slotIdx + 1}P
-                      </div>
-                    )}
-
-                    {/* Enlarge & arrow-browse button */}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setLightboxIndex(index);
-                      }}
-                      title={`Enlarge ${player.username}`}
-                      aria-label={`Enlarge ${player.username}`}
-                      className="absolute top-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-md border-2 border-white/85 bg-black/75 text-white opacity-90 transition hover:scale-110 hover:border-amber-400 hover:bg-amber-400 hover:text-black hover:opacity-100 cursor-pointer"
-                    >
-                      <Maximize2 className="h-3.5 w-3.5" strokeWidth={2.75} />
-                    </button>
-                  </div>
+                    imageUrl={String(player.avatar_url || '/avatars/1.jpg')}
+                    alt={String(player.username)}
+                    label={String(player.username)}
+                    isSelected={isSelected}
+                    isDimmed={lockedOut}
+                    badgeText={isSelected ? `${slotIdx + 1}P` : undefined}
+                    showCheck
+                    enlargeLabel={`Enlarge ${player.username}`}
+                    onSelect={() => togglePlayer(player)}
+                    onEnlarge={() => setLightboxIndex(index)}
+                  />
                 );
               })}
             </div>
@@ -244,7 +206,7 @@ export const SquadSelect = ({
                 Add your first player profile to step up to the board.
               </p>
               <Link
-                href="/players"
+                href="/players#new-gooier"
                 className="mt-5 inline-flex items-center gap-2 rounded-lg border-2 border-amber-400 bg-amber-400 px-5 py-2 font-arcade text-base font-black italic uppercase tracking-wider text-black transition hover:brightness-110"
               >
                 <UserPlus className="h-4 w-4" />

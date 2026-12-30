@@ -8,7 +8,7 @@ export type GameMode =
   | 'X01_301' | 'X01_501' 
   | 'CRICKET_STANDARD' 
   | 'ARCADE_KILLER' | 'ARCADE_TIC_TAC_TOE' | 'ARCADE_BERMUDA' | 'ARCADE_SHANGHAI'
-  | 'ARCADE_FIGHT' | 'ARCADE_ATW' | 'bat_and_bowl' | 'ARCADE_HALFEERTJIES';
+  | 'ARCADE_FIGHT' | 'ARCADE_ATW' | 'bat_and_bowl' | 'ARCADE_HALVEERTJIES' | 'ARCADE_BANK_JOB';
 
 export interface Dart {
   score: number;

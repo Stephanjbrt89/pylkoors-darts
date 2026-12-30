@@ -1,6 +1,7 @@
 'use client';
 
 import { useId } from 'react';
+import { Check, Maximize2 } from 'lucide-react';
 
 interface PylkoorsArcadeTitleProps {
   className?: string;
@@ -157,4 +158,89 @@ export function getFighterSpriteUrl(avatarUrl: string | undefined | null): strin
   if (!avatarUrl) return undefined;
   const match = String(avatarUrl).match(/\/avatars\/(\d+)\.(?:jpg|jpeg|png|webp)$/i);
   return match ? `/fighters/${match[1]}.png` : undefined;
+}
+
+export const ARCADE_SELECT_BG =
+  'bg-[#08080a] bg-[radial-gradient(ellipse_at_top,rgba(56,52,48,0.42),#08080a_58%,#020203_100%)]';
+
+interface ArcadePortraitTileProps {
+  imageUrl: string;
+  alt: string;
+  label?: string;
+  badgeText?: string;
+  showCheck?: boolean;
+  isSelected?: boolean;
+  isDimmed?: boolean;
+  enlargeLabel: string;
+  onSelect: () => void;
+  onEnlarge: () => void;
+}
+
+/**
+ * Thick white-bordered square arcade portrait tile shared by all player, gooier,
+ * and avatar select screens.
+ */
+export function ArcadePortraitTile({
+  imageUrl,
+  alt,
+  label,
+  badgeText,
+  showCheck = false,
+  isSelected = false,
+  isDimmed = false,
+  enlargeLabel,
+  onSelect,
+  onEnlarge,
+}: ArcadePortraitTileProps) {
+  return (
+    <div
+      className={`group relative aspect-square overflow-hidden rounded-xl border-[4px] sm:border-[5px] bg-black transition-all duration-150 ${
+        isSelected
+          ? 'border-amber-400 ring-[3px] ring-red-600 shadow-[0_0_24px_rgba(245,158,11,0.5)] scale-[1.02] z-10'
+          : isDimmed
+          ? 'border-white/45 opacity-45 hover:opacity-75'
+          : 'border-white shadow-[0_6px_18px_rgba(0,0,0,0.85)] hover:border-amber-300 hover:scale-[1.03] hover:z-10'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={isSelected}
+        className="block h-full w-full cursor-pointer focus:outline-none"
+      >
+        <img
+          src={imageUrl}
+          alt={alt}
+          className="h-full w-full object-cover object-top transition-transform duration-200 group-hover:scale-105"
+        />
+        {label && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/65 to-transparent px-2 pt-5 pb-1.5 text-center">
+            <p className="truncate font-arcade text-sm sm:text-base font-black italic uppercase tracking-wide text-white drop-shadow-[0_2px_4px_rgba(0,0,0,1)]">
+              {label}
+            </p>
+          </div>
+        )}
+      </button>
+
+      {isSelected && badgeText && (
+        <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-0.5 rounded-sm border-2 border-black bg-amber-400 px-1.5 py-0.5 font-arcade text-xs sm:text-sm font-black italic leading-none text-black shadow">
+          {showCheck && <Check className="h-3 w-3" strokeWidth={4} />}
+          {badgeText}
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onEnlarge();
+        }}
+        title={enlargeLabel}
+        aria-label={enlargeLabel}
+        className="absolute top-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-md border-2 border-white/85 bg-black/75 text-white opacity-90 transition hover:scale-110 hover:border-amber-400 hover:bg-amber-400 hover:text-black hover:opacity-100 cursor-pointer"
+      >
+        <Maximize2 className="h-3.5 w-3.5" strokeWidth={2.75} />
+      </button>
+    </div>
+  );
 }

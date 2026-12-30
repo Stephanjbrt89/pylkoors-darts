@@ -178,13 +178,57 @@
   animation: ko-stamp 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes vault-wheel-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(180deg); }
+}
+.animate-vault-wheel {
+  animation: vault-wheel-spin 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes lock-crack-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+.animate-lock-crack {
+  animation: lock-crack-pop 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes gold-float {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-3deg); }
+  50% { transform: translate3d(0, -14px, 0) rotate(3deg); }
+}
+.animate-gold-float {
+  animation: gold-float 3.2s ease-in-out infinite;
+}
+
+@keyframes busted-slam {
+  0% { transform: scale(2.2) rotate(-14deg); opacity: 0; }
+  55% { transform: scale(0.95) rotate(-7deg); opacity: 1; }
+  100% { transform: scale(1) rotate(-8deg); opacity: 1; }
+}
+.animate-busted-slam {
+  animation: busted-slam 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes sunbeam-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+.animate-sunbeam-spin {
+  animation: sunbeam-spin 28s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-arena-shake-light,
   .animate-arena-shake-heavy,
   .animate-arena-shake-ko,
   .animate-mote-drift,
   .animate-breathing,
-  .animate-float {
+  .animate-float,
+  .animate-gold-float,
+  .animate-sunbeam-spin {
     animation: none !important;
   }
 }

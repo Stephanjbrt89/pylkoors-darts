@@ -4,7 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../lib/supabase';
 import { ProfileService } from '../lib/services/profileService';
-import { StatsService } from '../lib/services/statsService';
+import {
+  StatsService,
+  formatRecordLabel,
+  formatRecordValue,
+  getRecordUnit,
+} from '../lib/services/statsService';
 import { SoundService } from '../lib/services/soundService';
 import Link from 'next/link';
 import { MainLogoBadge } from '../components/MainLogoBadge';
@@ -23,6 +28,7 @@ import {
   Play,
   Dices,
   X,
+  Lock,
 } from 'lucide-react';
 
 type TimeFilter = 'short' | 'all';
@@ -102,14 +108,14 @@ const LOBBY_GAMES: readonly LobbyGame[] = [
     glow: 'shadow-[0_0_30px_rgba(239,68,68,0.35)] border-red-500/30',
   },
   {
-    id: 'halfeertjies',
-    title: 'HALFEERTJIES',
+    id: 'halveertjies',
+    title: 'HALVEERTJIES',
     subtitle: 'South African',
     avgTime: '~15–20 min',
     isShort: false,
     maxPlayers: 4,
     color: 'from-yellow-600/40 to-black',
-    link: '/halfeertjies',
+    link: '/halveertjies',
     icon: <TrendingDown className="w-16 h-16 text-yellow-400" strokeWidth={2.2} />,
     glow: 'shadow-[0_0_30px_rgba(250,204,21,0.35)] border-yellow-500/30',
   },
@@ -136,6 +142,18 @@ const LOBBY_GAMES: readonly LobbyGame[] = [
     link: '/brandy',
     icon: <Wine className="w-16 h-16 text-amber-400" strokeWidth={2.2} />,
     glow: 'shadow-[0_0_30px_rgba(245,158,11,0.35)] border-amber-500/30',
+  },
+  {
+    id: 'bank-job',
+    title: 'BANK JOB',
+    subtitle: 'Vault Heist',
+    avgTime: '~5–10 min',
+    isShort: true,
+    maxPlayers: 4,
+    color: 'from-amber-500/45 to-black',
+    link: '/bank-job',
+    icon: <Lock className="w-16 h-16 text-amber-300" strokeWidth={2.2} />,
+    glow: 'shadow-[0_0_30px_rgba(251,191,36,0.4)] border-amber-400/40',
   },
 ];
 
@@ -276,9 +294,10 @@ export default function Home() {
       'ARCADE_ATW': '/atw',
       'bat_and_bowl': '/bat-and-bowl',
       'ARCADE_FIGHT': '/fight',
-      'ARCADE_HALFEERTJIES': '/halfeertjies',
+      'ARCADE_HALVEERTJIES': '/halveertjies',
       'ARCADE_GOLF': '/golf',
-      'ARCADE_BRANDY': '/brandy'
+      'ARCADE_BRANDY': '/brandy',
+      'ARCADE_BANK_JOB': '/bank-job'
     };
     return links[mode] || '/';
   };
@@ -548,16 +567,18 @@ export default function Home() {
                         {String(rec.game_mode).replace('ARCADE_', '').replace(/_/g, ' ')}
                       </p>
                       <p className="text-xs font-bold text-white mb-0.5 truncate">
-                        {String(rec.record_type).replace('_', ' ')}
+                        {formatRecordLabel(rec.record_type)}
                       </p>
                       <p className="text-[10px] font-black text-slate-400 uppercase italic truncate">
                         {rec.profiles?.username || 'ANON'}
                       </p>
                     </div>
                     <div className="text-right flex-shrink-0 ml-2">
-                      <p className="text-2xl font-black text-cyan-400 leading-none">{rec.value}</p>
+                      <p className="text-2xl font-black text-cyan-400 leading-none tabular-nums">
+                        {formatRecordValue(rec.record_type, rec.value)}
+                      </p>
                       <p className="text-[9px] text-slate-500 uppercase font-black tracking-wider mt-1">
-                        {rec.record_type.includes('DART') ? 'Darts' : rec.record_type === 'ACCURACY' ? '%' : 'Pts'}
+                        {getRecordUnit(rec.record_type)}
                       </p>
                     </div>
                   </div>

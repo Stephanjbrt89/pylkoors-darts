@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { ProfileService } from '../lib/services/profileService';
+import { formatRecordLabel, formatRecordValue } from '../lib/services/statsService';
 
 export const PlayerStatsModal = ({ player, onClose, onSelect, onDelete }: any) => {
   const [stats, setStats] = useState<any>(null);
@@ -61,8 +62,8 @@ export const PlayerStatsModal = ({ player, onClose, onSelect, onDelete }: any) =
                   {stats.records.map((r: any, i: number) => (
                     <div key={i} className="bg-white/5 border border-white/5 p-3 rounded-xl flex justify-between items-center">
                       <p className="text-[10px] font-bold text-slate-400 uppercase">{String(r.game_mode).replace('ARCADE_', '').replace(/_/g, ' ')}</p>
-                      <p className="text-xs font-black text-yellow-500 uppercase italic">
-                        {String(r.record_type).replace('_', ' ')}: {String(r.value)}
+                      <p className="text-xs font-black text-yellow-500 uppercase italic tabular-nums">
+                        {formatRecordLabel(r.record_type)}: {formatRecordValue(r.record_type, r.value)}
                       </p>
                     </div>
                   ))}

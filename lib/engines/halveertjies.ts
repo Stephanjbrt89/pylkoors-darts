@@ -1,46 +1,46 @@
-// lib/engines/halfeertjies.ts
+// lib/engines/halveertjies.ts
 import { Dart } from '@/types/schema';
 
-export type HalfeertjiesTarget = number | 'ANY_TRIPLE' | 'ANY_DOUBLE' | 'BULL' | 'TARGET_SCORE';
+export type HalveertjiesTarget = number | 'ANY_TRIPLE' | 'ANY_DOUBLE' | 'BULL' | 'TARGET_SCORE';
 
-export interface HalfeertjiesRoundResult {
+export interface HalveertjiesRoundResult {
   delta: number;
   total: number;
   halved: boolean;
   hit: boolean;
 }
 
-export interface HalfeertjiesPlayer {
+export interface HalveertjiesPlayer {
   id: string;
   username: string;
   avatar_url: string;
   score: number;
-  roundResults?: Record<number, HalfeertjiesRoundResult>;
+  roundResults?: Record<number, HalveertjiesRoundResult>;
 }
 
-export interface HalfeertjiesState {
-  players: HalfeertjiesPlayer[];
+export interface HalveertjiesState {
+  players: HalveertjiesPlayer[];
   roundIndex: number;
   currentTurnIndex: number;
   dartsThrown: Dart[];
-  targets: { type: HalfeertjiesTarget; label: string; value?: number }[];
+  targets: { type: HalveertjiesTarget; label: string; value?: number }[];
   phase: 'ROULETTE' | 'PLAY' | 'FINISHED';
   isFinished: boolean;
   winnerId: string | null;
   turnResolved?: boolean;
 }
 
-export interface HalfeertjiesPlayerInput {
+export interface HalveertjiesPlayerInput {
   id: string;
   username: string;
   avatar_url: string;
 }
 
-export const HalfeertjiesEngine = {
-  createInitialState: (players: HalfeertjiesPlayerInput[]): HalfeertjiesState => {
+export const HalveertjiesEngine = {
+  createInitialState: (players: HalveertjiesPlayerInput[]): HalveertjiesState => {
     const randomTargetScore = Math.floor(Math.random() * (49 - 35 + 1)) + 35;
 
-    const targets: HalfeertjiesState['targets'] = [
+    const targets: HalveertjiesState['targets'] = [
       { type: 20, label: '20' },
       { type: 19, label: '19' },
       { type: 'TARGET_SCORE', label: `EXACT ${randomTargetScore}`, value: randomTargetScore },
@@ -76,7 +76,7 @@ export const HalfeertjiesEngine = {
     };
   },
 
-  startMatch: (state: HalfeertjiesState, winnerId: string): HalfeertjiesState => {
+  startMatch: (state: HalveertjiesState, winnerId: string): HalveertjiesState => {
     const winnerIdx = state.players.findIndex(p => p.id === winnerId);
     const reordered = [...state.players.slice(winnerIdx), ...state.players.slice(0, winnerIdx)];
     return { 
@@ -88,7 +88,7 @@ export const HalfeertjiesEngine = {
     };
   },
 
-  validateHit: (target: HalfeertjiesState['targets'][0], dart: Dart): boolean => {
+  validateHit: (target: HalveertjiesState['targets'][0], dart: Dart): boolean => {
     if (typeof target.type === 'number') return dart.score === target.type;
     if (target.type === 'ANY_TRIPLE') return dart.multiplier === 3;
     if (target.type === 'ANY_DOUBLE') return dart.multiplier === 2;
@@ -96,7 +96,7 @@ export const HalfeertjiesEngine = {
     return false; 
   },
 
-  resolveTurn: (state: HalfeertjiesState): HalfeertjiesState => {
+  resolveTurn: (state: HalveertjiesState): HalveertjiesState => {
     if (state.phase !== 'PLAY' || state.isFinished || state.turnResolved) return state;
 
     const newState = { ...state, players: state.players.map(p => ({ ...p })) };
@@ -116,7 +116,7 @@ export const HalfeertjiesEngine = {
       }
     } else {
       currentDarts.forEach(d => {
-        if (HalfeertjiesEngine.validateHit(currentTarget, d)) {
+        if (HalveertjiesEngine.validateHit(currentTarget, d)) {
           turnTotal += (d.score * d.multiplier);
           hasHit = true;
         }
@@ -144,7 +144,7 @@ export const HalfeertjiesEngine = {
     return newState;
   },
 
-  handleThrow: (state: HalfeertjiesState, dart: Dart): HalfeertjiesState => {
+  handleThrow: (state: HalveertjiesState, dart: Dart): HalveertjiesState => {
     if (state.phase !== 'PLAY' || state.isFinished || state.turnResolved || state.dartsThrown.length >= 3) {
       return state;
     }
@@ -156,14 +156,14 @@ export const HalfeertjiesEngine = {
       return newState;
     }
 
-    return HalfeertjiesEngine.resolveTurn(newState);
+    return HalveertjiesEngine.resolveTurn(newState);
   },
 
-  endTurn: (state: HalfeertjiesState): HalfeertjiesState => {
+  endTurn: (state: HalveertjiesState): HalveertjiesState => {
     if (state.phase !== 'PLAY' || state.isFinished) return state;
 
     const resolved = !state.turnResolved && state.dartsThrown.length > 0
-      ? HalfeertjiesEngine.resolveTurn(state)
+      ? HalveertjiesEngine.resolveTurn(state)
       : state;
 
     const newState = { ...resolved, players: resolved.players.map(p => ({ ...p })) };
