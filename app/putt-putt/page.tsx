@@ -59,6 +59,7 @@ export default function PuttPuttPage() {
   const [holeCount, setHoleCount] = useState<PuttPuttHoleCount>(5);
   const [difficulty, setDifficulty] = useState<PuttPuttDifficulty>('EASY');
 
+  const [matchId, setMatchId] = useState<string | null>(null);
   const [gameState, setGameState] = useState<PuttPuttState | null>(null);
   const [history, setHistory] = useState<PuttPuttState[]>([]);
 
@@ -138,30 +139,6 @@ export default function PuttPuttPage() {
 
     if (activeMatchId.startsWith('local-')) return;
 
-    const broken: BrokenRecordEntry[] = [];
-    let primaryPlayerName = winner.username;
-
-    const roundModeKey = `ARCADE_PUTT_PUTT_${finishedState.holeCount}_${finishedState.difficulty}`;
-    const diffLabel = PUTT_PUTT_DIFFICULTIES[finishedState.difficulty].label;
-    try {
-      const isLowest = await StatsService.updateRecord(
-        roundModeKey,
-        'LOWEST_SCORE',
-        winner.id,
-        winner.totalStrokes,
-        activeMatchId
-      );
-      if (isLowest) {
-        broken.push({
-          type: 'LOWEST_SCORE',
-          value: winner.totalStrokes,
-          label: `${finishedState.holeCount}H ${diffLabel} Best`,
-        });
-      }
-    } catch {
-      // Non-fatal
-    }
-
     const topAcePlayer = [...finishedState.players].sort((a, b) => b.holesInOne - a.holesInOne)[0];
     if (topAcePlayer && topAcePlayer.holesInOne > 0) {
       try {
@@ -173,26 +150,17 @@ export default function PuttPuttPage() {
           activeMatchId
         );
         if (isAceRec) {
-          if (broken.length === 0) primaryPlayerName = topAcePlayer.username;
-          broken.push({
+          SoundService.play('record');
+          setRecordData({
             type: 'MOST_HOLES_IN_ONE',
             value: topAcePlayer.holesInOne,
-            label: 'Most Holes-in-One',
+            name: topAcePlayer.username,
+            extraRecords: [],
           });
         }
       } catch {
         // Non-fatal
       }
-    }
-
-    if (broken.length > 0) {
-      SoundService.play('record');
-      setRecordData({
-        type: broken[0].type,
-        value: broken[0].value,
-        name: primaryPlayerName,
-        extraRecords: broken.slice(1),
-      });
     }
   }, []);
 
@@ -228,8 +196,10 @@ export default function PuttPuttPage() {
         squad.map((p) => p.id)
       );
       matchIdRef.current = id || `local-${Date.now()}`;
+      setMatchId(matchIdRef.current);
     } catch {
       matchIdRef.current = `local-${Date.now()}`;
+      setMatchId(matchIdRef.current);
     }
   };
 
@@ -335,19 +305,28 @@ export default function PuttPuttPage() {
     }
   };
 
-  // Live Autodarts integration
+  // Live Autodarts integration (throws, inner/outer single power from camera coords, takeout & undo)
   const { isConnected: autodartsConnected } = useAutodarts({
     enabled: screen === 'PLAY' && gameState?.phase === 'PLAY',
-    onThrow: (dart) => {
+    matchId: matchId || undefined,
+    onThrow: (dart, payload) => {
       if (isRollingRef.current) return;
       const seg = dart.raw || 'MISS';
-      triggerDart(seg);
+      let ringOverride: ShotRing | undefined;
+      if (dart.multiplier === 1 && dart.score >= 1 && dart.score <= 20 && payload.coords) {
+        const radius = Math.hypot(payload.coords.x, payload.coords.y);
+        ringOverride = radius > 0.56 ? 'OUTER' : 'INNER';
+      }
+      triggerDart(seg, ringOverride);
     },
     onTakeout: () => {
       const current = gameStateRef.current;
       if (current?.needsTakeout) {
         syncGameState({ ...current, needsTakeout: false });
       }
+    },
+    onReset: () => {
+      handleUndo();
     },
   });
 

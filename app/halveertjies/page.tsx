@@ -206,6 +206,9 @@ export default function HalveertjiesPage() {
         requestTakeoutAdvance();
       }
     },
+    onReset: () => {
+      handleUndo();
+    },
   });
 
   if (showSquadSelect) return (

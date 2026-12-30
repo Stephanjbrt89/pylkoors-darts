@@ -472,6 +472,9 @@ export default function BankJobPage() {
         requestTakeoutAdvance();
       }
     },
+    onReset: () => {
+      handleUndo();
+    },
   });
 
   // Step 1: Shared PYLKOORS / SELECT GOOIER player select
