@@ -29,6 +29,7 @@ import {
   Dices,
   X,
   Lock,
+  LandPlot,
 } from 'lucide-react';
 
 type TimeFilter = 'short' | 'all';
@@ -154,6 +155,18 @@ const LOBBY_GAMES: readonly LobbyGame[] = [
     link: '/bank-job',
     icon: <Lock className="w-16 h-16 text-amber-300" strokeWidth={2.2} />,
     glow: 'shadow-[0_0_30px_rgba(251,191,36,0.4)] border-amber-400/40',
+  },
+  {
+    id: 'putt-putt',
+    title: 'PUTT PUTT',
+    subtitle: 'Sky Island Golf',
+    avgTime: '~10–20 min',
+    isShort: true,
+    maxPlayers: 4,
+    color: 'from-sky-500/45 to-emerald-900',
+    link: '/putt-putt',
+    icon: <LandPlot className="w-16 h-16 text-lime-300" strokeWidth={2.2} />,
+    glow: 'shadow-[0_0_30px_rgba(74,222,128,0.4)] border-lime-400/40',
   },
 ];
 
@@ -297,7 +310,8 @@ export default function Home() {
       'ARCADE_HALVEERTJIES': '/halveertjies',
       'ARCADE_GOLF': '/golf',
       'ARCADE_BRANDY': '/brandy',
-      'ARCADE_BANK_JOB': '/bank-job'
+      'ARCADE_BANK_JOB': '/bank-job',
+      'ARCADE_PUTT_PUTT': '/putt-putt'
     };
     return links[mode] || '/';
   };

@@ -8,7 +8,8 @@ export type RecordType =
   | 'HIGHEST_CHECKOUT'
   | 'ACCURACY'
   | 'FASTEST_HEIST'
-  | 'HIGHEST_CODE';
+  | 'HIGHEST_CODE'
+  | 'MOST_HOLES_IN_ONE';
 
 export function formatRecordLabel(type: string): string {
   return String(type || '').replace(/_/g, ' ');
@@ -26,6 +27,7 @@ export function formatRecordValue(type: string, value: number): string {
 
 export function getRecordUnit(type: string): string {
   if (type === 'FASTEST_HEIST') return 'Time';
+  if (type === 'MOST_HOLES_IN_ONE') return 'Aces';
   if (type.includes('DART')) return 'Darts';
   if (type === 'ACCURACY') return '%';
   if (type === 'HIGHEST_CODE') return 'Code';

@@ -1,0 +1,947 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import {
+  Crown,
+  Flag,
+  Home,
+  LayoutGrid,
+  Music,
+  RotateCcw,
+  SkipForward,
+  SlidersHorizontal,
+  Undo2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { SquadSelect } from '@/components/SquadSelect';
+import { ArcadeNumpad } from '@/components/ArcadeNumpad';
+import { AutodartsStatusBadge } from '@/components/AutodartsStatusBadge';
+import { NewRecordModal, type BrokenRecordEntry } from '@/components/NewRecordModal';
+import { PuttPuttLogo } from '@/components/PuttPuttLogo';
+import {
+  PuttPuttStage,
+  type ActiveShotRequest,
+  type ShotResolvedPayload,
+} from '@/components/PuttPuttStage';
+import {
+  PUTT_PUTT_DARTS_PER_TURN,
+  PUTT_PUTT_DIFFICULTIES,
+  PUTT_PUTT_HOLE_COUNTS,
+  PUTT_PUTT_MAX_STROKES,
+  createPuttPuttState,
+  formatScoreToPar,
+  getPuttPuttStandings,
+  resolvePuttPuttShot,
+  type PuttPuttDifficulty,
+  type PuttPuttHoleCount,
+  type PuttPuttPlayerInput,
+  type PuttPuttState,
+  type ShotRing,
+} from '@/lib/engines/puttPutt';
+import { PuttPuttAudio } from '@/lib/services/puttPuttAudio';
+import { SoundService } from '@/lib/services/soundService';
+import { ArcadeService } from '@/lib/services/arcadeService';
+import { MatchService } from '@/lib/services/matchService';
+import { StatsService } from '@/lib/services/statsService';
+import { useAutodarts } from '@/lib/hooks/useAutodarts';
+import type { PlayerProfile } from '@/lib/services/profileService';
+
+type ScreenStep = 'SQUAD' | 'SETUP' | 'PLAY';
+
+export default function PuttPuttPage() {
+  const router = useRouter();
+  const [screen, setScreen] = useState<ScreenStep>('SQUAD');
+  const [selectedSquad, setSelectedSquad] = useState<PuttPuttPlayerInput[]>([]);
+  const [holeCount, setHoleCount] = useState<PuttPuttHoleCount>(5);
+  const [difficulty, setDifficulty] = useState<PuttPuttDifficulty>('EASY');
+
+  const [gameState, setGameState] = useState<PuttPuttState | null>(null);
+  const [history, setHistory] = useState<PuttPuttState[]>([]);
+
+  const [pendingShot, setPendingShot] = useState<ActiveShotRequest | null>(null);
+  const [isRolling, setIsRolling] = useState(false);
+
+  const [musicOn, setMusicOn] = useState(false);
+  const [effectsOn, setEffectsOn] = useState(true);
+  const [showBoardControl, setShowBoardControl] = useState(false);
+  const [showScorecard, setShowScorecard] = useState(false);
+  const [callout, setCallout] = useState<{ text: string; tone: 'gold' | 'green' | 'red' | 'sky' } | null>(null);
+  const [recordData, setRecordData] = useState<{
+    type: string;
+    value: number;
+    name: string;
+    extraRecords: BrokenRecordEntry[];
+  } | null>(null);
+
+  const shotCounterRef = useRef(0);
+  const gameStateRef = useRef<PuttPuttState | null>(null);
+  const matchIdRef = useRef<string | null>(null);
+  const effectsOnRef = useRef(effectsOn);
+  const isRollingRef = useRef(false);
+  const finalizedMatchRef = useRef<string | null>(null);
+  const calloutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    effectsOnRef.current = effectsOn;
+  }, [effectsOn]);
+
+  useEffect(() => {
+    isRollingRef.current = isRolling;
+  }, [isRolling]);
+
+  const syncGameState = useCallback((next: PuttPuttState | null) => {
+    gameStateRef.current = next;
+    setGameState(next);
+  }, []);
+
+  const showCallout = useCallback((text: string, tone: 'gold' | 'green' | 'red' | 'sky', ms = 1750) => {
+    if (calloutTimerRef.current) clearTimeout(calloutTimerRef.current);
+    setCallout({ text, tone });
+    calloutTimerRef.current = setTimeout(() => setCallout(null), ms);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      PuttPuttAudio.stopMusic();
+      if (calloutTimerRef.current) clearTimeout(calloutTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (musicOn && screen === 'PLAY' && gameState?.phase === 'PLAY') {
+      PuttPuttAudio.startMusic();
+    } else {
+      PuttPuttAudio.stopMusic();
+    }
+  }, [musicOn, screen, gameState?.phase]);
+
+  const finalizeRound = useCallback(async (finishedState: PuttPuttState) => {
+    const activeMatchId = matchIdRef.current;
+    if (!activeMatchId || finalizedMatchRef.current === activeMatchId) return;
+    finalizedMatchRef.current = activeMatchId;
+
+    if (effectsOnRef.current) PuttPuttAudio.playRoundComplete();
+
+    const standings = getPuttPuttStandings(finishedState.players);
+    const winner = standings[0];
+    if (!winner) return;
+
+    try {
+      await MatchService.finishMatch(activeMatchId, winner.id);
+    } catch {
+      // Non-fatal in offline/local sessions
+    }
+
+    if (activeMatchId.startsWith('local-')) return;
+
+    const broken: BrokenRecordEntry[] = [];
+    let primaryPlayerName = winner.username;
+
+    const roundModeKey = `ARCADE_PUTT_PUTT_${finishedState.holeCount}_${finishedState.difficulty}`;
+    const diffLabel = PUTT_PUTT_DIFFICULTIES[finishedState.difficulty].label;
+    try {
+      const isLowest = await StatsService.updateRecord(
+        roundModeKey,
+        'LOWEST_SCORE',
+        winner.id,
+        winner.totalStrokes,
+        activeMatchId
+      );
+      if (isLowest) {
+        broken.push({
+          type: 'LOWEST_SCORE',
+          value: winner.totalStrokes,
+          label: `${finishedState.holeCount}H ${diffLabel} Best`,
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    const topAcePlayer = [...finishedState.players].sort((a, b) => b.holesInOne - a.holesInOne)[0];
+    if (topAcePlayer && topAcePlayer.holesInOne > 0) {
+      try {
+        const isAceRec = await StatsService.updateRecord(
+          'ARCADE_PUTT_PUTT',
+          'MOST_HOLES_IN_ONE',
+          topAcePlayer.id,
+          topAcePlayer.holesInOne,
+          activeMatchId
+        );
+        if (isAceRec) {
+          if (broken.length === 0) primaryPlayerName = topAcePlayer.username;
+          broken.push({
+            type: 'MOST_HOLES_IN_ONE',
+            value: topAcePlayer.holesInOne,
+            label: 'Most Holes-in-One',
+          });
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    if (broken.length > 0) {
+      SoundService.play('record');
+      setRecordData({
+        type: broken[0].type,
+        value: broken[0].value,
+        name: primaryPlayerName,
+        extraRecords: broken.slice(1),
+      });
+    }
+  }, []);
+
+  const handleSquadReady = (squad: PlayerProfile[]) => {
+    setSelectedSquad(
+      squad.map((p) => ({
+        id: String(p.id),
+        username: p.username,
+        avatar_url: p.avatar_url,
+      }))
+    );
+    setScreen('SETUP');
+  };
+
+  const startRound = async (customSquad?: PuttPuttPlayerInput[]) => {
+    const squad = customSquad || selectedSquad;
+    if (squad.length === 0) return;
+
+    const initial = createPuttPuttState(squad, holeCount, difficulty);
+    setHistory([]);
+    setPendingShot(null);
+    setIsRolling(false);
+    setShowScorecard(false);
+    setRecordData(null);
+    finalizedMatchRef.current = null;
+    syncGameState(initial);
+    setScreen('PLAY');
+    showCallout(`Hole 1 · ${initial.courses[0].name}`, 'sky', 1800);
+
+    try {
+      const id = await ArcadeService.createMultiplayerMatch(
+        'ARCADE_PUTT_PUTT',
+        squad.map((p) => p.id)
+      );
+      matchIdRef.current = id || `local-${Date.now()}`;
+    } catch {
+      matchIdRef.current = `local-${Date.now()}`;
+    }
+  };
+
+  const triggerDart = useCallback(
+    (segment: string, ringOverride?: ShotRing) => {
+      const current = gameStateRef.current;
+      if (!current || current.phase !== 'PLAY' || isRollingRef.current) return;
+
+      // Clear takeout overlay seamlessly if a dart is thrown manually or from board
+      if (current.needsTakeout) {
+        syncGameState({ ...current, needsTakeout: false });
+      }
+
+      setHistory((prev) => [...prev.slice(-24), current]);
+      shotCounterRef.current += 1;
+      setPendingShot({
+        id: shotCounterRef.current,
+        segment,
+        ringOverride,
+      });
+    },
+    [syncGameState]
+  );
+
+  const handleShotComplete = useCallback(
+    (result: ShotResolvedPayload) => {
+      const current = gameStateRef.current;
+      if (!current || current.phase !== 'PLAY') return;
+
+      const { next, holeAdvanced, outcomeLabel } = resolvePuttPuttShot(
+        current,
+        result.endX,
+        result.endY,
+        result.inCup,
+        result.skippedCup
+      );
+
+      syncGameState(next);
+
+      if (outcomeLabel) {
+        const tone =
+          outcomeLabel === 'HOLE IN ONE!' || outcomeLabel === 'EAGLE!'
+            ? 'gold'
+            : outcomeLabel.includes('SKIPPED') || outcomeLabel.includes('MAX CAP')
+              ? 'red'
+              : 'green';
+        showCallout(outcomeLabel, tone, outcomeLabel === 'HOLE IN ONE!' ? 2400 : 1750);
+      } else if (result.hitBumper) {
+        showCallout('Bumper Bounce!', 'gold', 1100);
+      } else if (result.hitSlingshot) {
+        showCallout('Slingshot Snap!', 'red', 1100);
+      } else if (result.hitBooster) {
+        showCallout('Speed Boost!', 'sky', 1100);
+      } else if (result.hitSand) {
+        showCallout('In the Sand!', 'gold', 1200);
+      } else if (holeAdvanced) {
+        const nextCourse = next.courses[next.holeIndex];
+        setTimeout(() => showCallout(`Hole ${next.holeIndex + 1} · ${nextCourse.name}`, 'sky', 1800), 500);
+      }
+
+      if (next.phase === 'ROUND_COMPLETE') {
+        void finalizeRound(next);
+      }
+    },
+    [finalizeRound, showCallout, syncGameState]
+  );
+
+  const handleUndo = () => {
+    if (isRolling || history.length === 0) return;
+    const prev = history[history.length - 1];
+    setHistory((h) => h.slice(0, -1));
+    setPendingShot(null);
+    syncGameState({ ...prev, needsTakeout: false });
+    showCallout('Dart undone', 'sky', 950);
+  };
+
+  const handleNextOrClearTakeout = () => {
+    const current = gameStateRef.current;
+    if (!current || isRolling) return;
+    if (current.needsTakeout) {
+      syncGameState({ ...current, needsTakeout: false });
+      return;
+    }
+    // Skip remaining darts for active player if players want to pass the turn manually
+    if (current.phase === 'PLAY' && current.players.length > 1) {
+      const copy = {
+        ...current,
+        players: current.players.map((p, i) =>
+          i === current.activePlayerIndex ? { ...p, dartsThrownThisTurn: 0 } : p
+        ),
+        activePlayerIndex: (current.activePlayerIndex + 1) % current.players.length,
+        needsTakeout: false,
+      };
+      // Find next unfinished player
+      for (let offset = 1; offset <= copy.players.length; offset++) {
+        const idx = (current.activePlayerIndex + offset) % copy.players.length;
+        if (!copy.players[idx].finishedHole) {
+          copy.activePlayerIndex = idx;
+          break;
+        }
+      }
+      syncGameState(copy);
+    }
+  };
+
+  // Live Autodarts integration
+  const { isConnected: autodartsConnected } = useAutodarts({
+    enabled: screen === 'PLAY' && gameState?.phase === 'PLAY',
+    onThrow: (dart) => {
+      if (isRollingRef.current) return;
+      const seg = dart.raw || 'MISS';
+      triggerDart(seg);
+    },
+    onTakeout: () => {
+      const current = gameStateRef.current;
+      if (current?.needsTakeout) {
+        syncGameState({ ...current, needsTakeout: false });
+      }
+    },
+  });
+
+  const activeCourse = gameState ? gameState.courses[gameState.holeIndex] : null;
+  const activePlayer = gameState ? gameState.players[gameState.activePlayerIndex] : null;
+  const standings = useMemo(
+    () => (gameState ? getPuttPuttStandings(gameState.players) : []),
+    [gameState]
+  );
+  const totalPar = useMemo(
+    () => (gameState ? gameState.courses.reduce((sum, c) => sum + c.par, 0) : 0),
+    [gameState]
+  );
+  const skySrc = activeCourse?.skyTheme === 'golden' ? '/putt-putt/sky-golden.jpg' : '/putt-putt/sky-day.jpg';
+
+  // ---------- SCREEN 1: SQUAD SELECT ----------
+  if (screen === 'SQUAD') {
+    return (
+      <SquadSelect
+        gameName="Putt Putt"
+        minPlayers={1}
+        maxPlayers={4}
+        onStart={handleSquadReady}
+        onCancel={() => router.push('/')}
+      />
+    );
+  }
+
+  // ---------- SCREEN 2: SETUP ----------
+  if (screen === 'SETUP') {
+    return (
+      <div className="relative min-h-screen w-full overflow-hidden bg-[#2A8CE8] text-slate-900">
+        <img
+          src="/putt-putt/sky-day.jpg"
+          alt=""
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_12%_12%,rgba(255,250,205,0.28),transparent_48%)]" />
+
+        <div className="relative z-10 flex min-h-screen flex-col items-center justify-center px-4 py-8">
+          <div className="-mb-5 z-20">
+            <PuttPuttLogo size="lg" />
+          </div>
+
+          <div className="w-full max-w-2xl rounded-[2rem] border-4 border-[#57C22E] bg-[#FFFDF2]/95 px-6 pb-8 pt-10 shadow-[0_24px_60px_rgba(12,56,105,0.38)] backdrop-blur-sm sm:px-10">
+            <div className="text-center">
+              <h1 className="font-arcade text-2xl font-black tracking-wide text-[#24661B] sm:text-3xl">
+                Choose your round length
+              </h1>
+              <p className="mt-1 text-sm font-medium text-[#3E6A36]">
+                {selectedSquad.map((p) => p.username).join(' · ')}
+              </p>
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {PUTT_PUTT_HOLE_COUNTS.map((cnt) => {
+                const active = holeCount === cnt;
+                return (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => setHoleCount(cnt)}
+                    className={`rounded-2xl border-2 px-4 py-3.5 text-center font-arcade text-xl font-black tracking-wide transition cursor-pointer ${
+                      active
+                        ? 'border-[#D9820B] bg-[#F7B928] text-[#2F1E00] shadow-[0_4px_0_#C97808]'
+                        : 'border-[#DCE8C8] bg-white text-[#1E4B19] hover:border-[#8AD162] hover:bg-[#F4FCEB]'
+                    }`}
+                  >
+                    {cnt} holes
+                  </button>
+                );
+              })}
+            </div>
+
+            <h2 className="mt-7 text-center font-arcade text-2xl font-black tracking-wide text-[#24661B]">
+              Choose your difficulty
+            </h2>
+
+            <div className="mt-4 grid grid-cols-3 gap-3">
+              {(['EASY', 'MEDIUM', 'HARD'] as PuttPuttDifficulty[]).map((diffKey) => {
+                const active = difficulty === diffKey;
+                return (
+                  <button
+                    key={diffKey}
+                    type="button"
+                    onClick={() => setDifficulty(diffKey)}
+                    className={`rounded-2xl border-2 px-4 py-3.5 font-arcade text-xl font-black tracking-wide transition cursor-pointer ${
+                      active
+                        ? 'border-[#D9820B] bg-[#F7B928] text-[#2F1E00] shadow-[0_4px_0_#C97808]'
+                        : 'border-[#DCE8C8] bg-white text-[#1E4B19] hover:border-[#8AD162] hover:bg-[#F4FCEB]'
+                    }`}
+                  >
+                    {PUTT_PUTT_DIFFICULTIES[diffKey].label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="mt-4 text-center text-sm font-semibold text-[#315D2B]">
+              {PUTT_PUTT_DIFFICULTIES[difficulty].summary}
+            </p>
+            <p className="mt-1 text-center text-xs font-medium text-[#5B7F55]">
+              3 darts per turn · {PUTT_PUTT_MAX_STROKES}-stroke cap per hole · Lowest total wins
+            </p>
+
+            <div className="mt-7 flex flex-col items-center gap-3">
+              <button
+                type="button"
+                onClick={() => void startRound()}
+                className="w-full max-w-xs rounded-2xl border-2 border-[#2A7F15] bg-[#4AC226] px-8 py-4 font-arcade text-2xl font-black uppercase tracking-wider text-white shadow-[0_5px_0_#246E12] transition hover:brightness-105 active:translate-y-0.5 cursor-pointer"
+              >
+                Start Round
+              </button>
+              <div className="flex items-center gap-5 text-xs font-bold text-[#3E6A36]">
+                <button
+                  type="button"
+                  onClick={() => setScreen('SQUAD')}
+                  className="hover:underline cursor-pointer"
+                >
+                  Change Players
+                </button>
+                <span aria-hidden="true">·</span>
+                <Link href="/" className="hover:underline">
+                  Main Menu
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ---------- SCREEN 3: PLAY & ROUND COMPLETE ----------
+  if (!gameState || !activeCourse || !activePlayer) return null;
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden bg-[#2A8CE8] text-white">
+      {/* Sunlit Sky Backdrop */}
+      <img
+        src={skySrc}
+        alt=""
+        referrerPolicy="no-referrer"
+        className="absolute inset-0 h-full w-full object-cover transition-opacity duration-700"
+      />
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div
+          className="animate-sunbeam-spin absolute -left-1/3 -top-1/2 h-[180%] w-[180%] opacity-20"
+          style={{
+            background:
+              'conic-gradient(from 0deg, transparent 0deg, rgba(255,255,220,0.45) 14deg, transparent 28deg, transparent 58deg, rgba(255,255,220,0.35) 72deg, transparent 86deg)',
+          }}
+        />
+      </div>
+
+      {/* Main Play Stage */}
+      {gameState.phase === 'PLAY' && (
+        <>
+          <div className="absolute inset-0 pb-16 pt-2">
+            <PuttPuttStage
+              course={activeCourse}
+              difficulty={gameState.difficulty}
+              players={gameState.players}
+              activePlayerIndex={gameState.activePlayerIndex}
+              pendingShot={pendingShot}
+              effectsOn={effectsOn}
+              radarInteractive={!isRolling}
+              onManualDart={triggerDart}
+              onShotComplete={handleShotComplete}
+              onRollingChange={setIsRolling}
+            />
+          </div>
+
+          {/* Top-Left HUD: Brand, Autodarts status & player cards */}
+          <div className="pointer-events-none absolute left-4 top-3 z-20 flex flex-col gap-2">
+            <div className="pointer-events-auto flex flex-col items-start gap-1.5">
+              <PuttPuttLogo size="sm" />
+              <div className="scale-90 origin-left">
+                <AutodartsStatusBadge />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              {gameState.players.map((pl, idx) => {
+                const isTurn = idx === gameState.activePlayerIndex;
+                const dartsLeft = Math.max(0, PUTT_PUTT_DARTS_PER_TURN - pl.dartsThrownThisTurn);
+                return (
+                  <div
+                    key={pl.id}
+                    className={`flex min-w-[205px] items-center justify-between gap-3 rounded-xl border px-3 py-2 backdrop-blur-md transition ${
+                      isTurn
+                        ? 'border-[#86EFAC] bg-[#0F352E]/90 shadow-[0_6px_18px_rgba(12,56,42,0.45)]'
+                        : 'border-white/20 bg-[#0F2938]/75'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="h-3 w-3 shrink-0 rounded-full border border-white/80"
+                        style={{ backgroundColor: pl.color }}
+                      />
+                      {pl.avatar_url && (
+                        <img
+                          src={pl.avatar_url}
+                          alt={pl.username}
+                          referrerPolicy="no-referrer"
+                          className="h-7 w-7 shrink-0 rounded-full border border-white/40 object-cover"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold leading-tight text-white">
+                          {pl.username}
+                        </div>
+                        <div className="text-[11px] font-semibold text-white/75 tabular-nums">
+                          {pl.totalStrokes} total · {pl.finishedHole ? 'In' : `Hole ${pl.strokesOnHole}`}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      {isTurn && !pl.finishedHole ? (
+                        <div className="flex flex-col items-end gap-0.5">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+                            Your turn
+                          </span>
+                          <div className="flex items-center gap-1" aria-label={`${dartsLeft} darts left`}>
+                            {[0, 1, 2].map((d) => (
+                              <span
+                                key={d}
+                                className={`h-2 w-2 rounded-full ${
+                                  d < dartsLeft ? 'bg-amber-300' : 'bg-white/20'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+                          {pl.finishedHole ? 'Done' : 'Waiting'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Top-Right HUD: Hole Info & Scorecard Toggle */}
+          <div className="absolute right-4 top-3 z-20 flex flex-col items-end gap-2">
+            <div className="rounded-2xl border border-white/25 bg-[#0F2938]/88 px-4 py-3 text-right shadow-xl backdrop-blur-md">
+              <div className="text-[11px] font-bold uppercase tracking-widest text-sky-300 tabular-nums">
+                Hole {String(gameState.holeIndex + 1).padStart(2, '0')} /{' '}
+                {String(gameState.holeCount).padStart(2, '0')} · {PUTT_PUTT_DIFFICULTIES[gameState.difficulty].label}
+              </div>
+              <div className="font-arcade text-2xl font-black leading-tight text-white">
+                {activeCourse.name}
+              </div>
+              <div className="mt-1 border-t border-white/15 pt-1 text-[11px] font-semibold text-amber-200">
+                Par {activeCourse.par} · {activeCourse.tip}
+              </div>
+              <div className="text-[10px] font-medium text-white/75">
+                Bull = soft putt · Double = max drive
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowScorecard((v) => !v)}
+              className="flex items-center gap-1.5 rounded-xl border border-white/25 bg-[#0F2938]/85 px-3 py-1.5 text-xs font-bold text-white backdrop-blur-md transition hover:bg-[#163B50] cursor-pointer"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Scorecard
+            </button>
+          </div>
+
+          {/* Center Takeout Reminder Banner */}
+          {gameState.needsTakeout && !isRolling && (
+            <div className="absolute left-1/2 top-4 z-30 -translate-x-1/2">
+              <button
+                type="button"
+                onClick={() => syncGameState({ ...gameState, needsTakeout: false })}
+                className="flex items-center gap-3 rounded-2xl border-2 border-amber-300 bg-[#0F2938]/95 px-5 py-2.5 shadow-2xl backdrop-blur-md cursor-pointer"
+              >
+                <span className="font-arcade text-xl font-black uppercase tracking-wide text-amber-300">
+                  Pull your darts
+                </span>
+                <span className="text-sm font-semibold text-white">
+                  Next up: {activePlayer.username}
+                </span>
+                <span className="rounded-lg bg-amber-400 px-2.5 py-0.5 text-xs font-black uppercase text-slate-950">
+                  Ready
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* Callout Flash */}
+          {callout && (
+            <div className="pointer-events-none absolute left-1/2 top-20 z-30 -translate-x-1/2">
+              <div
+                className={`rounded-2xl border-2 px-6 py-2 font-arcade text-3xl font-black uppercase tracking-wider shadow-2xl backdrop-blur-md ${
+                  callout.tone === 'gold'
+                    ? 'border-amber-200 bg-amber-500/95 text-slate-950'
+                    : callout.tone === 'green'
+                      ? 'border-emerald-200 bg-emerald-600/95 text-white'
+                      : callout.tone === 'red'
+                        ? 'border-rose-200 bg-rose-600/95 text-white'
+                        : 'border-sky-200 bg-[#0F2938]/92 text-sky-200'
+                }`}
+              >
+                {callout.text}
+              </div>
+            </div>
+          )}
+
+          {/* Scorecard Drawer */}
+          {showScorecard && (
+            <div className="absolute right-4 top-40 z-40 w-[340px] max-w-[92vw] rounded-2xl border border-white/25 bg-[#0F2938]/95 p-4 shadow-2xl backdrop-blur-lg">
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="font-arcade text-xl font-black text-white">Scorecard</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowScorecard(false)}
+                  className="rounded-lg p-1 text-white/70 hover:bg-white/10 hover:text-white cursor-pointer"
+                  aria-label="Close scorecard"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="max-h-72 overflow-y-auto">
+                <table className="w-full text-left text-xs tabular-nums">
+                  <thead>
+                    <tr className="border-b border-white/15 text-white/60">
+                      <th className="py-1.5 pr-2">Hole</th>
+                      <th className="py-1.5 pr-2">Par</th>
+                      {gameState.players.map((p) => (
+                        <th key={p.id} className="truncate py-1.5 px-1 text-right text-white">
+                          {p.username.slice(0, 6)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {gameState.courses.map((c, hi) => (
+                      <tr
+                        key={c.id}
+                        className={`border-b border-white/10 ${
+                          hi === gameState.holeIndex ? 'bg-emerald-500/20' : ''
+                        }`}
+                      >
+                        <td className="py-1.5 pr-2 font-semibold text-white/90">
+                          {hi + 1}. {c.name.slice(0, 12)}
+                        </td>
+                        <td className="py-1.5 pr-2 text-white/60">{c.par}</td>
+                        {gameState.players.map((p) => (
+                          <td key={p.id} className="py-1.5 px-1 text-right font-bold text-white">
+                            {p.holeScores[hi] ?? (hi === gameState.holeIndex && p.strokesOnHole > 0 ? `${p.strokesOnHole}*` : '—')}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-white/25 font-black text-amber-300">
+                      <td className="pt-2">Total</td>
+                      <td className="pt-2">{totalPar}</td>
+                      {gameState.players.map((p) => (
+                        <td key={p.id} className="pt-2 px-1 text-right">
+                          {p.totalStrokes}
+                        </td>
+                      ))}
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Board Control Numpad Drawer */}
+          {showBoardControl && (
+            <div className="fixed bottom-16 left-4 z-40 w-[330px] max-w-[92vw] rounded-2xl border border-white/25 bg-[#0F2938]/95 p-4 shadow-2xl backdrop-blur-lg">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="font-arcade text-lg font-black text-white">Manual Dart Entry</span>
+                <button
+                  type="button"
+                  onClick={() => setShowBoardControl(false)}
+                  className="rounded-lg p-1 text-white/70 hover:bg-white/10 cursor-pointer"
+                  aria-label="Close board control"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="mb-2 text-[11px] font-medium text-white/75">
+                Click directly on the radar around the ball or tap a dart below. Board:{' '}
+                {autodartsConnected ? 'Live' : 'Offline'}
+              </p>
+              <ArcadeNumpad
+                activeGooierName={activePlayer.username}
+                dartsThrownCount={activePlayer.dartsThrownThisTurn}
+                canUndo={history.length > 0}
+                awaitingTakeout={gameState.needsTakeout}
+                onUndo={handleUndo}
+                onEndTurn={handleNextOrClearTakeout}
+                onThrow={(score, mult) => {
+                  if (mult <= 0 || score === 0) triggerDart('MISS');
+                  else if (score === 25 && mult === 2) triggerDart('BULL');
+                  else if (score === 25) triggerDart('25');
+                  else {
+                    const p = mult === 3 ? 'T' : mult === 2 ? 'D' : 'S';
+                    triggerDart(`${p}${score}`);
+                  }
+                }}
+              />
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Round Complete Podium */}
+      {gameState.phase === 'ROUND_COMPLETE' && (
+        <div className="relative z-20 flex h-full w-full flex-col items-center justify-center px-4 pb-20 pt-8">
+          <div className="w-full max-w-2xl overflow-hidden rounded-3xl border-2 border-white/30 bg-[#0D4E42]/92 px-6 py-8 text-center shadow-2xl backdrop-blur-md">
+            <Crown className="mx-auto mb-2 h-10 w-10 text-amber-300" />
+            <h1 className="font-arcade text-5xl font-black tracking-wide text-white sm:text-6xl">
+              {standings[0]?.username} wins!
+            </h1>
+            <p className="mt-1 text-base font-semibold text-emerald-100 tabular-nums">
+              {standings[0]?.totalStrokes} strokes ({formatScoreToPar(standings[0]?.totalStrokes || 0, totalPar)}) ·{' '}
+              {gameState.holeCount} holes · {PUTT_PUTT_DIFFICULTIES[gameState.difficulty].label}
+            </p>
+          </div>
+
+          <div className="mt-5 w-full max-w-2xl space-y-2">
+            <div className="flex items-center justify-between px-4 text-xs font-bold uppercase tracking-wider text-white/85">
+              <span>Rank · Player</span>
+              <span>Aces · Total Strokes</span>
+            </div>
+            {standings.map((pl, idx) => (
+              <div
+                key={pl.id}
+                className={`flex items-center justify-between rounded-2xl border px-4 py-3 shadow-lg backdrop-blur-md ${
+                  idx === 0
+                    ? 'border-emerald-300 bg-[#0E6D54]/92 text-white'
+                    : 'border-white/15 bg-[#0F2938]/88 text-white'
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="font-arcade text-2xl font-black text-amber-300 tabular-nums w-8">
+                    {String(idx + 1).padStart(2, '0')}
+                  </span>
+                  <span
+                    className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/80"
+                    style={{ backgroundColor: pl.color }}
+                  />
+                  {pl.avatar_url && (
+                    <img
+                      src={pl.avatar_url}
+                      alt={pl.username}
+                      referrerPolicy="no-referrer"
+                      className="h-9 w-9 rounded-full border border-white/40 object-cover"
+                    />
+                  )}
+                  <span className="truncate text-lg font-bold">{pl.username}</span>
+                  {idx === 0 && (
+                    <span className="text-xs font-black uppercase tracking-wider text-emerald-200">
+                      Winner
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-5 tabular-nums">
+                  <span className="flex items-center gap-1 text-sm font-bold text-amber-200">
+                    <Flag className="h-3.5 w-3.5" />
+                    {pl.holesInOne}
+                  </span>
+                  <span className="font-arcade text-3xl font-black text-white">
+                    {pl.totalStrokes}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-4">
+            <button
+              type="button"
+              onClick={() => void startRound(selectedSquad)}
+              className="rounded-2xl border-2 border-[#2A7F15] bg-[#4AC226] px-8 py-3 font-arcade text-2xl font-black uppercase tracking-wide text-white shadow-xl transition hover:brightness-105 cursor-pointer"
+            >
+              Play Again
+            </button>
+            <button
+              type="button"
+              onClick={() => setScreen('SETUP')}
+              className="rounded-2xl border border-white/30 bg-[#0F2938]/90 px-7 py-3 font-arcade text-2xl font-black uppercase tracking-wide text-white shadow-xl transition hover:bg-[#173E54] cursor-pointer"
+            >
+              New Course
+            </button>
+            <Link
+              href="/"
+              className="rounded-2xl border border-white/30 bg-[#0F2938]/90 px-7 py-3 font-arcade text-2xl font-black uppercase tracking-wide text-white shadow-xl transition hover:bg-[#173E54]"
+            >
+              Main Menu
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Dock Controls */}
+      <div className="fixed bottom-0 left-0 right-0 z-30 flex items-center justify-between gap-2 border-t border-white/15 bg-[#0C2434]/92 px-3 py-2.5 backdrop-blur-md sm:px-5">
+        <div className="flex items-center gap-2 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setMusicOn((v) => !v)}
+            className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+              musicOn
+                ? 'border-emerald-300 bg-emerald-600 text-white'
+                : 'border-white/20 bg-white/10 text-white/85 hover:bg-white/20'
+            }`}
+          >
+            <Music className="h-3.5 w-3.5" />
+            Music: {musicOn ? 'On' : 'Off'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setEffectsOn((v) => !v)}
+            className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+              effectsOn
+                ? 'border-emerald-300 bg-emerald-600 text-white'
+                : 'border-white/20 bg-white/10 text-white/85 hover:bg-white/20'
+            }`}
+          >
+            {effectsOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+            SFX: {effectsOn ? 'On' : 'Off'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowBoardControl((v) => !v)}
+            className="flex shrink-0 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-bold whitespace-nowrap text-white hover:bg-white/20 cursor-pointer"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Board Control
+          </button>
+
+          <Link
+            href="/"
+            className="flex shrink-0 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-bold whitespace-nowrap text-white hover:bg-white/20"
+          >
+            <Home className="h-3.5 w-3.5" />
+            Main Menu
+          </Link>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleNextOrClearTakeout}
+            disabled={isRolling || gameState.phase !== 'PLAY'}
+            className="flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-bold whitespace-nowrap text-white hover:bg-white/20 disabled:opacity-40 cursor-pointer"
+          >
+            <SkipForward className="h-3.5 w-3.5" />
+            Next
+          </button>
+          <button
+            type="button"
+            onClick={() => void startRound(selectedSquad)}
+            className="flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-bold whitespace-nowrap text-white hover:bg-white/20 cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset
+          </button>
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={isRolling || history.length === 0}
+            className="flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-bold whitespace-nowrap text-white hover:bg-white/20 disabled:opacity-40 cursor-pointer"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+            Correct Dart
+          </button>
+        </div>
+      </div>
+
+      {/* Bar Records Celebration Modal */}
+      <NewRecordModal
+        show={Boolean(recordData)}
+        type={recordData?.type || 'LOWEST_SCORE'}
+        value={recordData?.value || 0}
+        playerName={recordData?.name || ''}
+        extraRecords={recordData?.extraRecords || []}
+        onClose={() => setRecordData(null)}
+      />
+    </div>
+  );
+}
