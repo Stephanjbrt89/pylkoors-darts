@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { supabase } from '../lib/supabase';
 import { ProfileService } from '../lib/services/profileService';
 import { StatsService } from '../lib/services/statsService';
+import { SoundService } from '../lib/services/soundService';
 import Link from 'next/link';
 import { MainLogoBadge } from '../components/MainLogoBadge';
-import { ArcadeLogo } from '../components/ArcadeLogo';
 import { AutodartsStatusBadge } from '../components/AutodartsStatusBadge';
 import {
   Target,
@@ -20,7 +21,123 @@ import {
   Trophy,
   ScrollText,
   Play,
+  Dices,
+  X,
 } from 'lucide-react';
+
+type TimeFilter = 'short' | 'all';
+
+interface LobbyGame {
+  id: string;
+  title: string;
+  subtitle: string;
+  avgTime: string;
+  isShort: boolean;
+  maxPlayers: number;
+  color: string;
+  link: string;
+  icon: React.ReactNode;
+  glow: string;
+}
+
+const LOBBY_GAMES: readonly LobbyGame[] = [
+  {
+    id: 'x01',
+    title: 'X01 CLASSIC',
+    subtitle: 'Competitive',
+    avgTime: '~10 min',
+    isShort: true,
+    maxPlayers: 4,
+    color: 'from-blue-600/40 to-black',
+    link: '/play-test',
+    icon: <Target className="w-16 h-16 text-blue-400" strokeWidth={2.2} />,
+    glow: 'shadow-[0_0_30px_rgba(59,130,246,0.35)] border-blue-500/30',
+  },
+  {
+    id: 'killer',
+    title: 'KILLER TACTICS',
+    subtitle: 'Elimination',
+    avgTime: '~15–20 min',
+    isShort: false,
+    maxPlayers: 4,
+    color: 'from-red-600/40 to-black',
+    link: '/killer',
+    icon: <Skull className="w-16 h-16 text-rose-400" strokeWidth={2.2} />,
+    glow: 'shadow-[0_0_30px_rgba(244,63,94,0.35)] border-rose-500/30',
+  },
+  {
+    id: 'bat-and-bowl',
+    title: 'BAT & BOWL',
+    subtitle: 'Cricket',
+    avgTime: '~10 min',
+    isShort: true,
+    maxPlayers: 2,
+    color: 'from-emerald-500/40 to-black',
+    link: '/bat-and-bowl',
+    icon: <Shield className="w-16 h-16 text-emerald-400" strokeWidth={2.2} />,
+    glow: 'shadow-[0_0_30px_rgba(16,185,129,0.35)] border-emerald-500/30',
+  },
+  {
+    id: 'atw',
+    title: 'ATW JOURNEY',
+    subtitle: 'Around World',
+    avgTime: '~10 min',
+    isShort: true,
+    maxPlayers: 4,
+    color: 'from-sky-400/40 to-black',
+    link: '/atw',
+    icon: <Globe className="w-16 h-16 text-sky-400" strokeWidth={2.2} />,
+    glow: 'shadow-[0_0_30px_rgba(56,189,248,0.35)] border-sky-400/30',
+  },
+  {
+    id: 'fight',
+    title: 'FIGHT GAME',
+    subtitle: 'Battle Royale',
+    avgTime: '~10 min',
+    isShort: true,
+    maxPlayers: 6,
+    color: 'from-red-700/40 to-black',
+    link: '/fight',
+    icon: <Swords className="w-16 h-16 text-red-400" strokeWidth={2.2} />,
+    glow: 'shadow-[0_0_30px_rgba(239,68,68,0.35)] border-red-500/30',
+  },
+  {
+    id: 'halfeertjies',
+    title: 'HALFEERTJIES',
+    subtitle: 'South African',
+    avgTime: '~15–20 min',
+    isShort: false,
+    maxPlayers: 4,
+    color: 'from-yellow-600/40 to-black',
+    link: '/halfeertjies',
+    icon: <TrendingDown className="w-16 h-16 text-yellow-400" strokeWidth={2.2} />,
+    glow: 'shadow-[0_0_30px_rgba(250,204,21,0.35)] border-yellow-500/30',
+  },
+  {
+    id: 'golf',
+    title: 'DARTS GOLF',
+    subtitle: 'Precision',
+    avgTime: '~10–20 min',
+    isShort: true,
+    maxPlayers: 4,
+    color: 'from-emerald-600/40 to-black',
+    link: '/golf',
+    icon: <Flag className="w-16 h-16 text-emerald-300" strokeWidth={2.2} />,
+    glow: 'shadow-[0_0_30px_rgba(52,211,153,0.35)] border-emerald-400/30',
+  },
+  {
+    id: 'brandy',
+    title: 'BRANDY SPECIAL',
+    subtitle: 'Pub Classic',
+    avgTime: '~20–25 min',
+    isShort: false,
+    maxPlayers: 4,
+    color: 'from-amber-600/40 to-black',
+    link: '/brandy',
+    icon: <Wine className="w-16 h-16 text-amber-400" strokeWidth={2.2} />,
+    glow: 'shadow-[0_0_30px_rgba(245,158,11,0.35)] border-amber-500/30',
+  },
+];
 
 export default function Home() {
   const [activeMatches, setActiveMatches] = useState<any[]>([]);
@@ -29,6 +146,82 @@ export default function Home() {
   const [records, setRecords] = useState<any[]>([]);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [clearingAll, setClearingAll] = useState(false);
+  const [showRandomModal, setShowRandomModal] = useState(false);
+  const [timeFilter, setTimeFilter] = useState<TimeFilter>('all');
+  const [isSpinning, setIsSpinning] = useState(false);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [pickedGame, setPickedGame] = useState<LobbyGame | null>(null);
+  const spinTimerRef = useRef<number | null>(null);
+  const router = useRouter();
+
+  const stopSpinTimer = () => {
+    if (spinTimerRef.current !== null) {
+      window.clearTimeout(spinTimerRef.current);
+      spinTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => stopSpinTimer, []);
+
+  const filteredRandomPool =
+    timeFilter === 'short' ? LOBBY_GAMES.filter((g) => g.isShort) : LOBBY_GAMES;
+
+  const openRandomModal = () => {
+    stopSpinTimer();
+    setIsSpinning(false);
+    setPickedGame(null);
+    setHighlightedId(null);
+    setShowRandomModal(true);
+  };
+
+  const closeRandomModal = () => {
+    stopSpinTimer();
+    setIsSpinning(false);
+    setShowRandomModal(false);
+  };
+
+  const handleSelectTimeFilter = (next: TimeFilter) => {
+    if (isSpinning) return;
+    setTimeFilter(next);
+    setPickedGame(null);
+    setHighlightedId(null);
+  };
+
+  const spinRandomGame = () => {
+    const pool = timeFilter === 'short' ? LOBBY_GAMES.filter((g) => g.isShort) : LOBBY_GAMES;
+    if (pool.length === 0 || isSpinning) return;
+
+    stopSpinTimer();
+    setIsSpinning(true);
+    setPickedGame(null);
+
+    const winnerIdx = Math.floor(Math.random() * pool.length);
+    const totalSteps = pool.length * 2 + winnerIdx + 6;
+    let step = 0;
+
+    const tick = () => {
+      const idx = step % pool.length;
+      const current = pool[idx];
+      setHighlightedId(current.id);
+      SoundService.play('spin');
+
+      if (step >= totalSteps) {
+        const winner = pool[idx];
+        setPickedGame(winner);
+        setIsSpinning(false);
+        spinTimerRef.current = null;
+        SoundService.play('win');
+        return;
+      }
+
+      step += 1;
+      const progress = step / totalSteps;
+      const delayMs = 60 + Math.pow(progress, 2.2) * 260;
+      spinTimerRef.current = window.setTimeout(tick, delayMs);
+    };
+
+    tick();
+  };
 
   useEffect(() => {
     const initializeLobby = async () => {
@@ -153,21 +346,34 @@ export default function Home() {
         <div className="flex flex-col xl:flex-row gap-10 items-start">
           
           <div className="w-full xl:flex-grow">
-            <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.4em] mb-8 flex items-center gap-2">
-              <span className="w-2 h-2 bg-red-600 rounded-full animate-pulse" /> Select Experience
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
+              <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.4em] flex items-center gap-2">
+                <span className="w-2 h-2 bg-red-600 rounded-full animate-pulse" /> Select Experience
+              </h3>
+              <button
+                type="button"
+                onClick={openRandomModal}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black italic uppercase tracking-wider text-xs sm:text-sm transition shadow-[0_0_24px_rgba(245,158,11,0.3)] active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Dices className="w-4 h-4 shrink-0" strokeWidth={2.4} />
+                Random Game
+              </button>
+            </div>
             
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-6">
-              <GameCard title="X01 CLASSIC" subtitle="Competitive" color="from-blue-600/40 to-black" link="/play-test" icon={<Target className="w-16 h-16 text-blue-400" strokeWidth={2.2} />} glow="shadow-[0_0_30px_rgba(59,130,246,0.35)] border-blue-500/30" />
-              <GameCard title="KILLER TACTICS" subtitle="Elimination" color="from-red-600/40 to-black" link="/killer" icon={<Skull className="w-16 h-16 text-rose-400" strokeWidth={2.2} />} glow="shadow-[0_0_30px_rgba(244,63,94,0.35)] border-rose-500/30" />
-              <GameCard title="BAT & BOWL" subtitle="Cricket" color="from-emerald-500/40 to-black" link="/bat-and-bowl" icon={<Shield className="w-16 h-16 text-emerald-400" strokeWidth={2.2} />} glow="shadow-[0_0_30px_rgba(16,185,129,0.35)] border-emerald-500/30" />
-              <GameCard title="ATW JOURNEY" subtitle="Around World" color="from-sky-400/40 to-black" link="/atw" icon={<Globe className="w-16 h-16 text-sky-400" strokeWidth={2.2} />} glow="shadow-[0_0_30px_rgba(56,189,248,0.35)] border-sky-400/30" />
-              <GameCard title="FIGHT GAME" subtitle="Battle Royale" color="from-red-700/40 to-black" link="/fight" icon={<Swords className="w-16 h-16 text-red-400" strokeWidth={2.2} />} glow="shadow-[0_0_30px_rgba(239,68,68,0.35)] border-red-500/30" />
-              <GameCard title="HALFEERTJIES" subtitle="South African" color="from-yellow-600/40 to-black" link="/halfeertjies" icon={<TrendingDown className="w-16 h-16 text-yellow-400" strokeWidth={2.2} />} glow="shadow-[0_0_30px_rgba(250,204,21,0.35)] border-yellow-500/30" />
-              <GameCard title="DARTS GOLF" subtitle="Precision" color="from-emerald-600/40 to-black" link="/golf" icon={<Flag className="w-16 h-16 text-emerald-300" strokeWidth={2.2} />} glow="shadow-[0_0_30px_rgba(52,211,153,0.35)] border-emerald-400/30" />
-              
-              {/* NEW CABINET: BRANDY SPECIAL */}
-              <GameCard title="BRANDY SPECIAL" subtitle="Pub Classic" color="from-amber-600/40 to-black" link="/brandy" icon={<Wine className="w-16 h-16 text-amber-400" strokeWidth={2.2} />} glow="shadow-[0_0_30px_rgba(245,158,11,0.35)] border-amber-500/30" />
+              {LOBBY_GAMES.map((game) => (
+                <GameCard
+                  key={game.id}
+                  title={game.title}
+                  subtitle={game.subtitle}
+                  avgTime={game.avgTime}
+                  maxPlayers={game.maxPlayers}
+                  color={game.color}
+                  link={game.link}
+                  icon={game.icon}
+                  glow={game.glow}
+                />
+              ))}
             </div>
 
             {activeMatches.length > 0 && activePlayer && (
@@ -368,11 +574,151 @@ export default function Home() {
           </div>
         </div>
       </div>
+      {showRandomModal && (
+        <div
+          className="fixed inset-0 z-[1000] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-150"
+          onClick={closeRandomModal}
+        >
+          <div
+            className="relative w-full max-w-2xl bg-[#0c0e14] border-2 border-amber-500/60 rounded-[2rem] p-6 sm:p-8 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 mb-6">
+              <div>
+                <h2 className="text-2xl sm:text-3xl font-black italic uppercase tracking-tight text-white">
+                  Random Game Picker
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                  Choose a time limit, then spin to pick your next match.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeRandomModal}
+                aria-label="Close"
+                className="p-2 rounded-xl bg-slate-900 border border-white/10 text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Time Limit Toggle */}
+            <div className="grid grid-cols-2 gap-2 p-1.5 bg-black/60 border border-white/10 rounded-2xl mb-6">
+              <button
+                type="button"
+                onClick={() => handleSelectTimeFilter('short')}
+                disabled={isSpinning}
+                className={`py-3 px-4 rounded-xl font-black uppercase tracking-wider text-xs sm:text-sm transition cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                  timeFilter === 'short'
+                    ? 'bg-amber-500 text-slate-950 shadow-md'
+                    : 'text-slate-300 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                Max 10 min ({LOBBY_GAMES.filter((g) => g.isShort).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectTimeFilter('all')}
+                disabled={isSpinning}
+                className={`py-3 px-4 rounded-xl font-black uppercase tracking-wider text-xs sm:text-sm transition cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                  timeFilter === 'all'
+                    ? 'bg-amber-500 text-slate-950 shadow-md'
+                    : 'text-slate-300 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                20+ min / All ({LOBBY_GAMES.length})
+              </button>
+            </div>
+
+            {/* Eligible Pool Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+              {filteredRandomPool.map((game) => {
+                const isLit = highlightedId === game.id;
+                const isWinner = pickedGame?.id === game.id && !isSpinning;
+                return (
+                  <div
+                    key={game.id}
+                    className={`p-3.5 rounded-2xl border-2 text-center transition-transform duration-150 ${
+                      isWinner
+                        ? 'bg-amber-500/20 border-amber-400 scale-105 shadow-[0_0_24px_rgba(245,158,11,0.45)]'
+                        : isLit
+                          ? 'bg-white/15 border-white scale-105'
+                          : 'bg-slate-950/70 border-white/10 opacity-75'
+                    }`}
+                  >
+                    <p className="text-xs font-black italic uppercase tracking-tight text-white truncate">
+                      {game.title}
+                    </p>
+                    <p className="text-[10px] font-semibold text-slate-400 mt-1 tabular-nums truncate">
+                      {game.avgTime} &middot; Max {game.maxPlayers}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Result / Action Footer */}
+            {pickedGame && !isSpinning ? (
+              <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl p-5 text-center">
+                <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-amber-300 mb-1">
+                  Up Next
+                </p>
+                <p className="text-3xl sm:text-4xl font-black italic uppercase tracking-tight text-white">
+                  {pickedGame.title}
+                </p>
+                <p className="text-xs font-semibold text-slate-300 mt-1 tabular-nums">
+                  {pickedGame.avgTime} &middot; Max {pickedGame.maxPlayers} players
+                </p>
+                <div className="grid grid-cols-2 gap-3 mt-5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeRandomModal();
+                      router.push(pickedGame.link);
+                    }}
+                    className="bg-amber-500 hover:bg-amber-400 text-slate-950 py-3.5 px-5 rounded-xl font-black italic uppercase text-base transition cursor-pointer whitespace-nowrap"
+                  >
+                    Play Now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={spinRandomGame}
+                    className="bg-slate-900 hover:bg-slate-800 border border-slate-600 text-white py-3.5 px-5 rounded-xl font-black italic uppercase text-base transition cursor-pointer whitespace-nowrap"
+                  >
+                    Spin Again
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={spinRandomGame}
+                disabled={isSpinning}
+                className="w-full py-4 rounded-2xl bg-amber-500 hover:bg-amber-400 disabled:opacity-70 text-slate-950 font-black italic uppercase tracking-wider text-lg transition shadow-xl flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Dices className="w-5 h-5" strokeWidth={2.5} />
+                {isSpinning ? 'Spinning...' : 'Spin Random Game'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </main>
   );
 }
 
-function GameCard({ title, color, link, icon, glow, subtitle }: any) {
+interface GameCardProps {
+  title: string;
+  subtitle: string;
+  avgTime: string;
+  maxPlayers: number;
+  color: string;
+  link: string;
+  icon: React.ReactNode;
+  glow: string;
+}
+
+function GameCard({ title, color, link, icon, glow, subtitle, avgTime, maxPlayers }: GameCardProps) {
   return (
     <Link href={link} className="group block relative rounded-[2rem] overflow-hidden border-4 border-slate-900 hover:border-white transition-all duration-500 shadow-2xl h-full flex flex-col min-h-[220px]">
       <div className={`h-40 bg-gradient-to-br ${color} flex items-center justify-center relative overflow-hidden`}>
@@ -381,12 +727,17 @@ function GameCard({ title, color, link, icon, glow, subtitle }: any) {
         </div>
         <div className="absolute top-0 left-0 w-full h-1 bg-white/20 group-hover:bg-white/40 transition-colors" />
       </div>
-      <div className="bg-[#111] p-5 flex items-center justify-between border-t border-white/5 flex-grow text-left">
-        <div>
+      <div className="bg-[#111] p-5 flex items-center justify-between border-t border-white/5 flex-grow text-left gap-2">
+        <div className="min-w-0 flex-1">
           <p className="text-[8px] font-black text-slate-600 uppercase mb-1 tracking-[0.2em] truncate">{subtitle}</p>
           <h4 className="text-[14px] font-black italic tracking-tighter uppercase leading-none truncate">{title}</h4>
+          <p className="text-[10px] font-semibold text-slate-400 mt-1.5 leading-none truncate tabular-nums">
+            {avgTime}
+            <span aria-hidden="true" className="text-slate-600 mx-1">&middot;</span>
+            Max {maxPlayers} players
+          </p>
         </div>
-        <div className="w-9 h-9 bg-slate-800 rounded-xl flex items-center justify-center group-hover:bg-white group-hover:text-black transition-all rotate-3 group-hover:rotate-12 flex-shrink-0 ml-2">
+        <div className="w-9 h-9 bg-slate-800 rounded-xl flex items-center justify-center group-hover:bg-white group-hover:text-black transition-all rotate-3 group-hover:rotate-12 flex-shrink-0">
           <Play className="w-4 h-4 fill-current" />
         </div>
       </div>
