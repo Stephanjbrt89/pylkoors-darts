@@ -77,6 +77,11 @@ export const PuttPuttAudio = {
     tone(640, 1280, 0.18, 'sine', 0.07, 0.03);
   },
 
+  playBelt() {
+    tone(220, 460, 0.16, 'triangle', 0.09);
+    tone(330, 620, 0.14, 'sine', 0.05, 0.03);
+  },
+
   playSand() {
     const c = getCtx();
     if (!c) return;

@@ -79,6 +79,7 @@ export default function PuttPuttPage() {
   } | null>(null);
 
   const shotCounterRef = useRef(0);
+  const shotQueueRef = useRef<Array<{ segment: string; ringOverride?: ShotRing }>>([]);
   const gameStateRef = useRef<PuttPuttState | null>(null);
   const matchIdRef = useRef<string | null>(null);
   const effectsOnRef = useRef(effectsOn);
@@ -181,8 +182,10 @@ export default function PuttPuttPage() {
 
     const initial = createPuttPuttState(squad, holeCount, difficulty);
     setHistory([]);
+    shotQueueRef.current = [];
     setPendingShot(null);
     setIsRolling(false);
+    isRollingRef.current = false;
     setShowScorecard(false);
     setRecordData(null);
     finalizedMatchRef.current = null;
@@ -203,16 +206,17 @@ export default function PuttPuttPage() {
     }
   };
 
-  const triggerDart = useCallback(
+  const fireShot = useCallback(
     (segment: string, ringOverride?: ShotRing) => {
       const current = gameStateRef.current;
-      if (!current || current.phase !== 'PLAY' || isRollingRef.current) return;
+      if (!current || current.phase !== 'PLAY') return;
 
       // Clear takeout overlay seamlessly if a dart is thrown manually or from board
       if (current.needsTakeout) {
         syncGameState({ ...current, needsTakeout: false });
       }
 
+      isRollingRef.current = true;
       setHistory((prev) => [...prev.slice(-24), current]);
       shotCounterRef.current += 1;
       setPendingShot({
@@ -224,10 +228,34 @@ export default function PuttPuttPage() {
     [syncGameState]
   );
 
-  const handleShotComplete = useCallback(
-    (result: ShotResolvedPayload) => {
+  const triggerDart = useCallback(
+    (segment: string, ringOverride?: ShotRing) => {
       const current = gameStateRef.current;
       if (!current || current.phase !== 'PLAY') return;
+
+      if (isRollingRef.current) {
+        // Queue rapid real-world darts so none are ever dropped while the ball is rolling
+        if (shotQueueRef.current.length < 3) {
+          shotQueueRef.current.push({ segment, ringOverride });
+        }
+        return;
+      }
+
+      fireShot(segment, ringOverride);
+    },
+    [fireShot]
+  );
+
+  const handleShotComplete = useCallback(
+    (result: ShotResolvedPayload) => {
+      isRollingRef.current = false;
+      setIsRolling(false);
+
+      const current = gameStateRef.current;
+      if (!current || current.phase !== 'PLAY') {
+        shotQueueRef.current = [];
+        return;
+      }
 
       const { next, holeAdvanced, outcomeLabel } = resolvePuttPuttShot(
         current,
@@ -247,6 +275,8 @@ export default function PuttPuttPage() {
               ? 'red'
               : 'green';
         showCallout(outcomeLabel, tone, outcomeLabel === 'HOLE IN ONE!' ? 2400 : 1750);
+      } else if (result.rawSegment === 'MISS') {
+        showCallout('MISS · No movement', 'red', 1250);
       } else if (result.hitBumper) {
         showCallout('Bumper Bounce!', 'gold', 1100);
       } else if (result.hitSlingshot) {
@@ -261,14 +291,32 @@ export default function PuttPuttPage() {
       }
 
       if (next.phase === 'ROUND_COMPLETE') {
+        shotQueueRef.current = [];
         void finalizeRound(next);
+        return;
+      }
+
+      // Immediately play the next queued dart (if any) once the previous shot settles
+      if (holeAdvanced) {
+        shotQueueRef.current = [];
+        return;
+      }
+      const queued = shotQueueRef.current.shift();
+      if (queued) {
+        setTimeout(() => {
+          const latest = gameStateRef.current;
+          if (latest && latest.phase === 'PLAY' && !isRollingRef.current) {
+            fireShot(queued.segment, queued.ringOverride);
+          }
+        }, 180);
       }
     },
-    [finalizeRound, showCallout, syncGameState]
+    [finalizeRound, fireShot, showCallout, syncGameState]
   );
 
   const handleUndo = () => {
     if (isRolling || history.length === 0) return;
+    shotQueueRef.current = [];
     const prev = history[history.length - 1];
     setHistory((h) => h.slice(0, -1));
     setPendingShot(null);
@@ -310,7 +358,6 @@ export default function PuttPuttPage() {
     enabled: screen === 'PLAY' && gameState?.phase === 'PLAY',
     matchId: matchId || undefined,
     onThrow: (dart, payload) => {
-      if (isRollingRef.current) return;
       const seg = dart.raw || 'MISS';
       let ringOverride: ShotRing | undefined;
       if (dart.multiplier === 1 && dart.score >= 1 && dart.score <= 20 && payload.coords) {

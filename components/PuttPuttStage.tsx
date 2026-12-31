@@ -198,6 +198,7 @@ export function PuttPuttStage({
     slingPulseRef.current = {};
     boosterPulseRef.current = {};
     shakeRef.current = 0;
+    propsRef.current.onRollingChange?.(false);
   }, [course.id]);
 
   // Trigger a new shot simulation whenever pendingShot increments
@@ -375,6 +376,9 @@ export function PuttPuttStage({
             if (ev.id !== undefined) boosterPulseRef.current[ev.id] = 1;
             if (sfx) PuttPuttAudio.playBooster();
             spawnBurst(ev.x, ev.y, '#22D3EE', 7, 130);
+          } else if (ev.type === 'belt') {
+            if (sfx) PuttPuttAudio.playBelt();
+            spawnBurst(ev.x, ev.y, '#38BDF8', 6, 105);
           } else if (ev.type === 'sand') {
             if (sfx) PuttPuttAudio.playSand();
             spawnBurst(ev.x, ev.y, '#FDE68A', 8, 85);
@@ -924,7 +928,7 @@ function drawConveyorBelt(
   ctx.roundRect(-hw, -hh, belt.width, belt.height, 7);
   ctx.clip();
   const spacing = 28;
-  const scroll = (t * 68) % spacing;
+  const scroll = (t * 135) % spacing;
   ctx.strokeStyle = '#38BDF8';
   ctx.lineWidth = 4;
   ctx.lineCap = 'round';

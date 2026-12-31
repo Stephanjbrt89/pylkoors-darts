@@ -573,6 +573,8 @@ export default function HalveertjiesPage() {
                   ? 'DOUBLE'
                   : target.type === 'BULL'
                   ? 'BULL'
+                  : target.type === 'TARGET_SCORE'
+                  ? String(target.value ?? target.label.replace(/^EXACT\s+/i, ''))
                   : target.label;
 
                 const targetCell = (
@@ -586,7 +588,7 @@ export default function HalveertjiesPage() {
                     }`}
                   >
                     <span className={`text-[10px] not-italic font-sans font-black uppercase tracking-[0.2em] mb-1 ${isActiveRow ? 'text-black/70' : 'text-slate-500'}`}>
-                      R{rowIdx + 1}
+                      {target.type === 'TARGET_SCORE' ? `R${rowIdx + 1} · EXACT` : `R${rowIdx + 1}`}
                     </span>
                     <span className="truncate max-w-full">{displayLabel}</span>
                   </div>
