@@ -21,6 +21,7 @@ export function AutodartsStatusBadge() {
   } = useAutodarts();
   const [isOpen, setIsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedSetup, setCopiedSetup] = useState(false);
   const [lastBenchResult, setLastBenchResult] = useState<string | null>(null);
 
   const endpointUrl =
@@ -28,8 +29,8 @@ export function AutodartsStatusBadge() {
       ? `${window.location.origin}/api/autodarts/throw`
       : 'https://pylkoors-darts.vercel.app/api/autodarts/throw';
 
-  const samplePython = `# ~/bridge.py — Pylkoors Autodarts v2 WebSocket Bridge
-import json, os, time, requests, websocket
+  const samplePython = `# ~/bridge.py — Pylkoors Always-On Autodarts v2 Bridge
+import json, os, threading, time, requests, websocket
 
 PYLKOORS_URL = os.getenv("PYLKOORS_URL", "${endpointUrl}")
 BOARD_ID = os.getenv("AUTODARTS_BOARD_ID", "${activeBoardId}")
@@ -37,26 +38,68 @@ WEBHOOK_SECRET = os.getenv("AUTODARTS_WEBHOOK_SECRET", "")
 AUTODARTS_API = os.getenv("AUTODARTS_API", "http://127.0.0.1:3180").rstrip("/")
 AUTODARTS_WS = os.getenv("AUTODARTS_WS", "ws://127.0.0.1:3180/api/events")
 AUTO_START_BOARD = os.getenv("AUTO_START_BOARD", "1") == "1"
+WATCHDOG_INTERVAL_SEC = float(os.getenv("WATCHDOG_INTERVAL_SEC", "5"))
+START_COOLDOWN_SEC = float(os.getenv("START_COOLDOWN_SEC", "8"))
+
+ACTIVE_STATES = ("throw", "takeout", "calibrating", "starting", "running", "active")
+STOPPED_STATES = ("stopped", "stop", "idle", "paused", "off", "inactive", "")
 
 sent_throw_count = 0
 max_throws_seen = 0
 pulling_darts = False
+last_start_attempt = 0.0
+start_lock = threading.Lock()
 
-def ensure_board_started():
+def try_start_detection():
+    # Newer Autodarts v2 uses PUT /api/detection/start; classic uses PUT /api/start
+    candidates = [
+        ("PUT", "/api/detection/start"),
+        ("PUT", "/api/start"),
+        ("POST", "/api/detection/start"),
+        ("POST", "/api/start"),
+    ]
+    for method, path in candidates:
+        try:
+            url = f"{AUTODARTS_API}{path}"
+            sr = requests.request(method, url, timeout=5)
+            print(f"[BRIDGE] {method} {path} -> {sr.status_code}", flush=True)
+            if 200 <= sr.status_code < 300:
+                return True
+        except Exception as e:
+            print(f"[BRIDGE] {method} {path} error: {e}", flush=True)
+    return False
+
+def ensure_board_started(force=False):
+    global last_start_attempt
     if not AUTO_START_BOARD:
         return
+    if not start_lock.acquire(blocking=False):
+        return
     try:
+        now = time.monotonic()
+        if not force and (now - last_start_attempt) < START_COOLDOWN_SEC:
+            return
         r = requests.get(f"{AUTODARTS_API}/api/state", timeout=3)
         if r.status_code != 200:
             return
         state = r.json() or {}
-        status = str(state.get("status", "")).lower()
-        if status == "stopped":
-            print("[BRIDGE] Board is stopped — calling /api/start once...", flush=True)
-            sr = requests.put(f"{AUTODARTS_API}/api/start", timeout=5)
-            print(f"[BRIDGE] Board start -> {sr.status_code}", flush=True)
+        status = str(state.get("status", "")).strip().lower()
+        # Never interrupt active play, takeout, startup, or calibration
+        if any(s in status for s in ACTIVE_STATES):
+            return
+        if status in STOPPED_STATES or state.get("stopped") is True:
+            last_start_attempt = now
+            print(f"[BRIDGE] Board status is '{status or 'empty'}' — auto-starting detection...", flush=True)
+            try_start_detection()
     except Exception as e:
-        print(f"[BRIDGE] Board start check skipped: {e}", flush=True)
+        print(f"[BRIDGE] Watchdog check skipped: {e}", flush=True)
+    finally:
+        start_lock.release()
+
+def watchdog_loop():
+    while True:
+        ensure_board_started()
+        time.sleep(WATCHDOG_INTERVAL_SEC)
 
 def post_event(payload):
     payload["boardId"] = BOARD_ID
@@ -69,6 +112,10 @@ def post_event(payload):
     except Exception as e:
         print(f"[BRIDGE] POST error: {e}", flush=True)
 
+def on_open(ws):
+    print("[BRIDGE] Connected to Autodarts WS — checking detection state...", flush=True)
+    threading.Thread(target=ensure_board_started, kwargs={"force": True}, daemon=True).start()
+
 def on_message(ws, raw):
     global sent_throw_count, max_throws_seen, pulling_darts
     try:
@@ -80,6 +127,11 @@ def on_message(ws, raw):
     data = msg.get("data") or {}
     status = str(data.get("status", ""))
     event = str(data.get("event", ""))
+
+    # Keep Autodarts active immediately if it flips back to stopped
+    if status.strip().lower() in STOPPED_STATES:
+        threading.Thread(target=ensure_board_started, daemon=True).start()
+
     raw_throws = data.get("throws")
     if not isinstance(raw_throws, list):
         return
@@ -123,24 +175,54 @@ def on_message(ws, raw):
         if sent_throw_count >= 3:
             pulling_darts = True
 
-# Check once on startup if Autodarts reports explicitly 'stopped'
-ensure_board_started()
+# Run continuous watchdog thread so Autodarts stays active whenever the Pi is on
+if AUTO_START_BOARD:
+    threading.Thread(target=watchdog_loop, daemon=True).start()
 
 while True:
     try:
         print(f"[BRIDGE] Connecting to {AUTODARTS_WS} -> {PYLKOORS_URL}", flush=True)
-        ws = websocket.WebSocketApp(AUTODARTS_WS, on_message=on_message)
+        ws = websocket.WebSocketApp(AUTODARTS_WS, on_open=on_open, on_message=on_message)
         ws.run_forever(ping_interval=15, ping_timeout=5)
     except Exception as e:
         print(f"[BRIDGE] WS error: {e}", flush=True)
     time.sleep(2)
 `;
 
+  const systemdSetup = `sudo tee /etc/systemd/system/pylkoors-bridge.service > /dev/null <<EOF
+[Unit]
+Description=Pylkoors Always-On Autodarts Bridge
+After=network-online.target autodarts.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$USER
+WorkingDirectory=$HOME
+ExecStart=/usr/bin/python3 $HOME/bridge.py
+Restart=always
+RestartSec=3
+Environment=AUTO_START_BOARD=1
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload && sudo systemctl enable --now pylkoors-bridge
+sudo systemctl status pylkoors-bridge --no-pager`;
+
   const copyScript = () => {
     if (typeof navigator !== 'undefined') {
       navigator.clipboard.writeText(samplePython);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const copySetup = () => {
+    if (typeof navigator !== 'undefined') {
+      navigator.clipboard.writeText(systemdSetup);
+      setCopiedSetup(true);
+      setTimeout(() => setCopiedSetup(false), 2000);
     }
   };
 
@@ -201,7 +283,7 @@ while True:
       {/* Modal / Flyout Guide & Diagnostics */}
       {isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-slate-950 border-2 border-cyan-500/30 w-full max-w-xl rounded-3xl p-6 shadow-2xl relative overflow-hidden">
+          <div className="bg-slate-950 border-2 border-cyan-500/30 w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-3xl p-6 shadow-2xl relative">
             <div className="flex items-center justify-between pb-4 border-b border-white/10">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
@@ -329,6 +411,24 @@ while True:
                 </div>
                 <pre className="bg-black/90 p-3 rounded-xl border border-white/10 text-[11px] font-mono text-slate-300 max-h-36 overflow-y-auto leading-relaxed">
                   {samplePython}
+                </pre>
+              </div>
+
+              {/* Always-On Systemd Boot Service */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                    Always-On Auto-Start on Pi Boot (systemd)
+                  </span>
+                  <button
+                    onClick={copySetup}
+                    className="text-[10px] font-bold text-cyan-400 hover:underline uppercase"
+                  >
+                    {copiedSetup ? '✓ Copied!' : 'Copy Setup'}
+                  </button>
+                </div>
+                <pre className="bg-black/90 p-3 rounded-xl border border-white/10 text-[11px] font-mono text-slate-300 max-h-28 overflow-y-auto leading-relaxed">
+                  {systemdSetup}
                 </pre>
               </div>
             </div>
