@@ -14,9 +14,14 @@ import {
 } from '../../components/ArcadeSelectChrome';
 import { PortraitLightbox, type LightboxItem } from '../../components/PortraitLightbox';
 
-const LOCAL_AVATARS = Array.from({ length: 14 }, (_, i) => ({
+const LOCAL_AVATARS = Array.from({ length: 16 }, (_, i) => ({
   id: i + 1,
-  label: `Fighter ${String(i + 1).padStart(2, '0')}`,
+  label:
+    i === 14
+      ? 'Gerhard (Fighter 15)'
+      : i === 15
+        ? 'Dewo (Fighter 16)'
+        : `Fighter ${String(i + 1).padStart(2, '0')}`,
   url: `/avatars/${i + 1}.jpg`,
 }));
 
@@ -242,7 +247,7 @@ export default function PlayersPage() {
 
           <PylkoorsArcadeTitle className="-mb-5 sm:-mb-8 px-2" />
 
-          {/* All 14 avatars in crisp 4-column white-bordered arcade grid */}
+          {/* All 16 avatars in crisp 4-column white-bordered arcade grid */}
           <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
             {LOCAL_AVATARS.map((avatar, index) => {
               const isSelected = selectedAvatar === avatar.url;
@@ -267,7 +272,7 @@ export default function PlayersPage() {
 
           <SelectGooierTitle className="mt-3 sm:mt-4" />
           <p className="mt-1 text-center text-[10px] font-bold uppercase tracking-[0.22em] text-zinc-500">
-            Click any portrait to enlarge &amp; use ← / → arrows to browse all 14
+            Click any portrait to enlarge &amp; use ← / → arrows to browse all {LOCAL_AVATARS.length}
           </p>
 
           {/* Compact Name & Join Bar */}

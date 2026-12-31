@@ -864,7 +864,7 @@ export default function PuttPuttPage() {
           <div className="mt-5 w-full max-w-2xl space-y-2">
             <div className="flex items-center justify-between px-4 text-xs font-bold uppercase tracking-wider text-white/85">
               <span>Rank · Player</span>
-              <span>Aces · Total Strokes</span>
+              <span>Hole in ones · Total Strokes</span>
             </div>
             {standings.map((pl, idx) => (
               <div

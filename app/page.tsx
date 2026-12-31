@@ -30,6 +30,7 @@ import {
   X,
   Lock,
   LandPlot,
+  Castle,
 } from 'lucide-react';
 
 type TimeFilter = 'short' | 'all';
@@ -167,6 +168,18 @@ const LOBBY_GAMES: readonly LobbyGame[] = [
     link: '/putt-putt',
     icon: <LandPlot className="w-16 h-16 text-lime-300" strokeWidth={2.2} />,
     glow: 'shadow-[0_0_30px_rgba(74,222,128,0.4)] border-lime-400/40',
+  },
+  {
+    id: 'castle-crushers',
+    title: 'CASTLE CRUSHERS',
+    subtitle: '3D Siege',
+    avgTime: '~10–20 min',
+    isShort: true,
+    maxPlayers: 6,
+    color: 'from-stone-600/50 via-red-900/35 to-black',
+    link: '/castle-crushers',
+    icon: <Castle className="w-16 h-16 text-amber-200" strokeWidth={2.2} />,
+    glow: 'shadow-[0_0_30px_rgba(229,168,55,0.4)] border-amber-300/40',
   },
 ];
 

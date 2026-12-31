@@ -146,7 +146,7 @@ export const PUTT_PUTT_DIFFICULTIES: Record<PuttPuttDifficulty, DifficultyConfig
   },
   HARD: {
     label: 'Hard',
-    summary: 'Tighter shots and tricks. Only two holes are ace-able.',
+    summary: 'Tighter shots and tricks. Only two holes allow a hole in one.',
     cupRadius: 16,
     maxCaptureSpeed: 315,
     turfDecel: 295,
