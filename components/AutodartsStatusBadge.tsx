@@ -40,14 +40,17 @@ AUTODARTS_WS = os.getenv("AUTODARTS_WS", "ws://127.0.0.1:3180/api/events")
 AUTO_START_BOARD = os.getenv("AUTO_START_BOARD", "1") == "1"
 WATCHDOG_INTERVAL_SEC = float(os.getenv("WATCHDOG_INTERVAL_SEC", "5"))
 START_COOLDOWN_SEC = float(os.getenv("START_COOLDOWN_SEC", "8"))
+TAKEOUT_STUCK_SEC = float(os.getenv("TAKEOUT_STUCK_SEC", "12"))
+RESET_COOLDOWN_SEC = float(os.getenv("RESET_COOLDOWN_SEC", "12"))
 
-ACTIVE_STATES = ("throw", "takeout", "calibrating", "starting", "running", "active")
 STOPPED_STATES = ("stopped", "stop", "idle", "paused", "off", "inactive", "")
 
 sent_throw_count = 0
 max_throws_seen = 0
 pulling_darts = False
 last_start_attempt = 0.0
+last_reset_attempt = 0.0
+takeout_empty_since = None
 start_lock = threading.Lock()
 
 def try_start_detection():
@@ -69,28 +72,69 @@ def try_start_detection():
             print(f"[BRIDGE] {method} {path} error: {e}", flush=True)
     return False
 
+def try_reset_board():
+    for method in ("PUT", "POST"):
+        try:
+            url = f"{AUTODARTS_API}/api/reset"
+            sr = requests.request(method, url, timeout=5)
+            print(f"[BRIDGE] {method} /api/reset -> {sr.status_code}", flush=True)
+            if 200 <= sr.status_code < 300:
+                return True
+        except Exception as e:
+            print(f"[BRIDGE] {method} /api/reset error: {e}", flush=True)
+    return False
+
 def ensure_board_started(force=False):
-    global last_start_attempt
+    global last_start_attempt, last_reset_attempt, takeout_empty_since
     if not AUTO_START_BOARD:
         return
     if not start_lock.acquire(blocking=False):
         return
     try:
         now = time.monotonic()
-        if not force and (now - last_start_attempt) < START_COOLDOWN_SEC:
-            return
         r = requests.get(f"{AUTODARTS_API}/api/state", timeout=3)
         if r.status_code != 200:
             return
         state = r.json() or {}
         status = str(state.get("status", "")).strip().lower()
-        # Never interrupt active play, takeout, startup, or calibration
-        if any(s in status for s in ACTIVE_STATES):
+        running = state.get("running")
+        raw_throws = state.get("throws")
+        throws = raw_throws if isinstance(raw_throws, list) else []
+
+        # Never interrupt calibration or startup
+        if "calibrating" in status or "starting" in status:
+            takeout_empty_since = None
             return
-        if status in STOPPED_STATES or state.get("stopped") is True:
-            last_start_attempt = now
-            print(f"[BRIDGE] Board status is '{status or 'empty'}' — auto-starting detection...", flush=True)
-            try_start_detection()
+
+        # 1. Auto-start if detection is stopped (handles running: false and stopped statuses)
+        is_stopped = (
+            running is False
+            or state.get("stopped") is True
+            or (status in STOPPED_STATES and running is not True)
+        )
+        if is_stopped:
+            takeout_empty_since = None
+            if force or (now - last_start_attempt) >= START_COOLDOWN_SEC:
+                last_start_attempt = now
+                print(f"[BRIDGE] Board status='{status or 'empty'}' running={running} — auto-starting detection...", flush=True)
+                try_start_detection()
+            return
+
+        # 2. Auto-recover if stuck in takeoutInProgress with 0 darts on the board
+        if "takeout" in status and len(throws) == 0:
+            if takeout_empty_since is None:
+                takeout_empty_since = now
+                print(f"[BRIDGE] Board in '{status}' with 0 throws — watching for {int(TAKEOUT_STUCK_SEC)}s...", flush=True)
+            else:
+                elapsed = now - takeout_empty_since
+                if elapsed >= TAKEOUT_STUCK_SEC and (now - last_reset_attempt) >= RESET_COOLDOWN_SEC:
+                    last_reset_attempt = now
+                    takeout_empty_since = None
+                    print(f"[BRIDGE] Stuck in '{status}' with 0 throws for {int(elapsed)}s — resetting board...", flush=True)
+                    try_reset_board()
+            return
+
+        takeout_empty_since = None
     except Exception as e:
         print(f"[BRIDGE] Watchdog check skipped: {e}", flush=True)
     finally:
@@ -128,8 +172,9 @@ def on_message(ws, raw):
     status = str(data.get("status", ""))
     event = str(data.get("event", ""))
 
+    status_lower = status.strip().lower()
     # Keep Autodarts active immediately if it flips back to stopped
-    if status.strip().lower() in STOPPED_STATES:
+    if data.get("running") is False or (status_lower in STOPPED_STATES and data.get("running") is not True):
         threading.Thread(target=ensure_board_started, daemon=True).start()
 
     raw_throws = data.get("throws")
@@ -140,7 +185,7 @@ def on_message(ws, raw):
     # 1. Only fire TAKEOUT once all darts are removed AND Autodarts exited Takeout
     if len(throws) == 0:
         still_taking_out = (
-            status == "Takeout"
+            "takeout" in status_lower
             and "finished" not in event.lower()
             and "reset" not in event.lower()
         )
@@ -207,7 +252,7 @@ Environment=AUTO_START_BOARD=1
 [Install]
 WantedBy=multi-user.target
 EOF
-sudo systemctl daemon-reload && sudo systemctl enable --now pylkoors-bridge
+sudo systemctl daemon-reload && sudo systemctl enable pylkoors-bridge && sudo systemctl restart pylkoors-bridge
 sudo systemctl status pylkoors-bridge --no-pager`;
 
   const copyScript = () => {
