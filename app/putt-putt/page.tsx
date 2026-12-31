@@ -11,7 +11,6 @@ import {
   Music,
   RotateCcw,
   SkipForward,
-  SlidersHorizontal,
   Undo2,
   Volume2,
   VolumeX,
@@ -20,6 +19,7 @@ import {
 import { SquadSelect } from '@/components/SquadSelect';
 import { ArcadeNumpad } from '@/components/ArcadeNumpad';
 import { AutodartsStatusBadge } from '@/components/AutodartsStatusBadge';
+import { VisitDartsBar } from '@/components/VisitDartsBar';
 import { NewRecordModal, type BrokenRecordEntry } from '@/components/NewRecordModal';
 import { PuttPuttLogo } from '@/components/PuttPuttLogo';
 import {
@@ -49,6 +49,32 @@ import { MatchService } from '@/lib/services/matchService';
 import { StatsService } from '@/lib/services/statsService';
 import { useAutodarts } from '@/lib/hooks/useAutodarts';
 import type { PlayerProfile } from '@/lib/services/profileService';
+import type { Dart } from '@/types/schema';
+
+function segmentToDart(segment: string): Dart {
+  const clean = (segment || '').trim().toUpperCase();
+  if (!clean || clean === 'MISS' || clean === 'M' || clean === '0') {
+    return { score: 0, multiplier: 0, raw: 'MISS' };
+  }
+  if (clean === 'BULL' || clean === 'DBULL' || clean === 'D25' || clean === '50') {
+    return { score: 25, multiplier: 2, raw: 'BULL' };
+  }
+  if (clean === '25' || clean === 'OBULL' || clean === 'S25' || clean === 'SBULL') {
+    return { score: 25, multiplier: 1, raw: '25' };
+  }
+  const match = clean.match(/^([SDT])(\d{1,2})$/);
+  if (match) {
+    const prefix = match[1];
+    const num = Number(match[2]);
+    const multiplier = prefix === 'T' ? 3 : prefix === 'D' ? 2 : 1;
+    return { score: num, multiplier, raw: `${prefix}${num}` };
+  }
+  const numOnly = Number(clean);
+  if (Number.isFinite(numOnly) && numOnly >= 1 && numOnly <= 20) {
+    return { score: numOnly, multiplier: 1, raw: `S${numOnly}` };
+  }
+  return { score: 0, multiplier: 0, raw: clean };
+}
 
 type ScreenStep = 'SQUAD' | 'SETUP' | 'PLAY';
 
@@ -65,10 +91,11 @@ export default function PuttPuttPage() {
 
   const [pendingShot, setPendingShot] = useState<ActiveShotRequest | null>(null);
   const [isRolling, setIsRolling] = useState(false);
+  const [visitDarts, setVisitDarts] = useState<Dart[]>([]);
+  const [historyDarts, setHistoryDarts] = useState<Dart[][]>([]);
 
   const [musicOn, setMusicOn] = useState(false);
   const [effectsOn, setEffectsOn] = useState(true);
-  const [showBoardControl, setShowBoardControl] = useState(false);
   const [showScorecard, setShowScorecard] = useState(false);
   const [callout, setCallout] = useState<{ text: string; tone: 'gold' | 'green' | 'red' | 'sky' } | null>(null);
   const [recordData, setRecordData] = useState<{
@@ -80,6 +107,7 @@ export default function PuttPuttPage() {
 
   const shotCounterRef = useRef(0);
   const shotQueueRef = useRef<Array<{ segment: string; ringOverride?: ShotRing }>>([]);
+  const visitDartsRef = useRef<Dart[]>([]);
   const gameStateRef = useRef<PuttPuttState | null>(null);
   const matchIdRef = useRef<string | null>(null);
   const effectsOnRef = useRef(effectsOn);
@@ -94,6 +122,11 @@ export default function PuttPuttPage() {
   useEffect(() => {
     isRollingRef.current = isRolling;
   }, [isRolling]);
+
+  const syncVisitDarts = useCallback((next: Dart[]) => {
+    visitDartsRef.current = next;
+    setVisitDarts(next);
+  }, []);
 
   const syncGameState = useCallback((next: PuttPuttState | null) => {
     gameStateRef.current = next;
@@ -182,6 +215,8 @@ export default function PuttPuttPage() {
 
     const initial = createPuttPuttState(squad, holeCount, difficulty);
     setHistory([]);
+    setHistoryDarts([]);
+    syncVisitDarts([]);
     shotQueueRef.current = [];
     setPendingShot(null);
     setIsRolling(false);
@@ -211,13 +246,23 @@ export default function PuttPuttPage() {
       const current = gameStateRef.current;
       if (!current || current.phase !== 'PLAY') return;
 
+      const startingFreshTurn = current.needsTakeout || visitDartsRef.current.length >= PUTT_PUTT_DARTS_PER_TURN;
+
       // Clear takeout overlay seamlessly if a dart is thrown manually or from board
       if (current.needsTakeout) {
         syncGameState({ ...current, needsTakeout: false });
       }
 
+      const prevVisitSnapshot = [...visitDartsRef.current];
+      const thrownDart = segmentToDart(segment);
+      const nextVisit = startingFreshTurn
+        ? [thrownDart]
+        : [...visitDartsRef.current.slice(0, PUTT_PUTT_DARTS_PER_TURN - 1), thrownDart];
+
       isRollingRef.current = true;
       setHistory((prev) => [...prev.slice(-24), current]);
+      setHistoryDarts((prev) => [...prev.slice(-24), prevVisitSnapshot]);
+      syncVisitDarts(nextVisit);
       shotCounterRef.current += 1;
       setPendingShot({
         id: shotCounterRef.current,
@@ -225,7 +270,7 @@ export default function PuttPuttPage() {
         ringOverride,
       });
     },
-    [syncGameState]
+    [syncGameState, syncVisitDarts]
   );
 
   const triggerDart = useCallback(
@@ -318,7 +363,10 @@ export default function PuttPuttPage() {
     if (isRolling || history.length === 0) return;
     shotQueueRef.current = [];
     const prev = history[history.length - 1];
+    const prevDarts = historyDarts[historyDarts.length - 1] ?? [];
     setHistory((h) => h.slice(0, -1));
+    setHistoryDarts((d) => d.slice(0, -1));
+    syncVisitDarts(prevDarts);
     setPendingShot(null);
     syncGameState({ ...prev, needsTakeout: false });
     showCallout('Dart undone', 'sky', 950);
@@ -328,6 +376,7 @@ export default function PuttPuttPage() {
     const current = gameStateRef.current;
     if (!current || isRolling) return;
     if (current.needsTakeout) {
+      syncVisitDarts([]);
       syncGameState({ ...current, needsTakeout: false });
       return;
     }
@@ -349,12 +398,13 @@ export default function PuttPuttPage() {
           break;
         }
       }
+      syncVisitDarts([]);
       syncGameState(copy);
     }
   };
 
   // Live Autodarts integration (throws, inner/outer single power from camera coords, takeout & undo)
-  const { isConnected: autodartsConnected } = useAutodarts({
+  useAutodarts({
     enabled: screen === 'PLAY' && gameState?.phase === 'PLAY',
     matchId: matchId || undefined,
     onThrow: (dart, payload) => {
@@ -369,6 +419,7 @@ export default function PuttPuttPage() {
     onTakeout: () => {
       const current = gameStateRef.current;
       if (current?.needsTakeout) {
+        syncVisitDarts([]);
         syncGameState({ ...current, needsTakeout: false });
       }
     },
@@ -557,17 +608,17 @@ export default function PuttPuttPage() {
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-2">
               {gameState.players.map((pl, idx) => {
                 const isTurn = idx === gameState.activePlayerIndex;
                 const dartsLeft = Math.max(0, PUTT_PUTT_DARTS_PER_TURN - pl.dartsThrownThisTurn);
                 return (
                   <div
                     key={pl.id}
-                    className={`flex min-w-[205px] items-center justify-between gap-3 rounded-xl border px-3 py-2 backdrop-blur-md transition ${
+                    className={`flex min-w-[235px] items-center justify-between gap-3 rounded-xl border px-3 py-2 backdrop-blur-md transition ${
                       isTurn
-                        ? 'border-[#86EFAC] bg-[#0F352E]/90 shadow-[0_6px_18px_rgba(12,56,42,0.45)]'
-                        : 'border-white/20 bg-[#0F2938]/75'
+                        ? 'border-[#86EFAC] bg-[#0F352E]/92 shadow-[0_6px_18px_rgba(12,56,42,0.45)]'
+                        : 'border-white/20 bg-[#0F2938]/80'
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
@@ -580,41 +631,46 @@ export default function PuttPuttPage() {
                           src={pl.avatar_url}
                           alt={pl.username}
                           referrerPolicy="no-referrer"
-                          className="h-7 w-7 shrink-0 rounded-full border border-white/40 object-cover"
+                          className="h-8 w-8 shrink-0 rounded-full border border-white/40 object-cover"
                         />
                       )}
                       <div className="min-w-0">
                         <div className="truncate text-sm font-bold leading-tight text-white">
                           {pl.username}
                         </div>
-                        <div className="text-[11px] font-semibold text-white/75 tabular-nums">
-                          {pl.totalStrokes} total · {pl.finishedHole ? 'In' : `Hole ${pl.strokesOnHole}`}
+                        <div className="mt-0.5 flex items-center gap-2 text-[11px] font-semibold text-white/75 tabular-nums">
+                          <span>Total: {pl.totalStrokes}</span>
+                          {isTurn && !pl.finishedHole && (
+                            <div className="flex items-center gap-1" aria-label={`${dartsLeft} darts left`}>
+                              {[0, 1, 2].map((d) => (
+                                <span
+                                  key={d}
+                                  className={`h-2 w-2 rounded-full ${
+                                    d < dartsLeft ? 'bg-amber-300' : 'bg-white/20'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
 
-                    <div className="text-right shrink-0">
-                      {isTurn && !pl.finishedHole ? (
-                        <div className="flex flex-col items-end gap-0.5">
-                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
-                            Your turn
-                          </span>
-                          <div className="flex items-center gap-1" aria-label={`${dartsLeft} darts left`}>
-                            {[0, 1, 2].map((d) => (
-                              <span
-                                key={d}
-                                className={`h-2 w-2 rounded-full ${
-                                  d < dartsLeft ? 'bg-amber-300' : 'bg-white/20'
-                                }`}
-                              />
-                            ))}
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-white/55">
-                          {pl.finishedHole ? 'Done' : 'Waiting'}
-                        </span>
-                      )}
+                    <div
+                      className={`shrink-0 rounded-lg border px-2.5 py-1 text-center tabular-nums leading-none ${
+                        pl.finishedHole
+                          ? 'border-emerald-300/60 bg-emerald-500/25 text-emerald-200'
+                          : isTurn
+                            ? 'border-amber-300/70 bg-amber-400/20 text-amber-200'
+                            : 'border-white/15 bg-white/10 text-white/85'
+                      }`}
+                    >
+                      <span className="block text-[9px] font-black uppercase tracking-wider opacity-85">
+                        {pl.finishedHole ? 'Sunk' : 'Stroke'}
+                      </span>
+                      <span className="font-arcade text-2xl font-black leading-none text-white">
+                        {pl.strokesOnHole}
+                      </span>
                     </div>
                   </div>
                 );
@@ -632,11 +688,15 @@ export default function PuttPuttPage() {
               <div className="font-arcade text-2xl font-black leading-tight text-white">
                 {activeCourse.name}
               </div>
-              <div className="mt-1 border-t border-white/15 pt-1 text-[11px] font-semibold text-amber-200">
-                Par {activeCourse.par} · {activeCourse.tip}
+              <div className="mt-1 flex items-center justify-end gap-2 border-t border-white/15 pt-1 text-xs font-bold tabular-nums">
+                <span className="text-amber-200">Par {activeCourse.par}</span>
+                <span className="text-white/30">·</span>
+                <span className="text-emerald-300">
+                  {activePlayer.username}: Stroke {activePlayer.strokesOnHole}
+                </span>
               </div>
-              <div className="text-[10px] font-medium text-white/75">
-                Bull = soft putt · Double = max drive
+              <div className="mt-0.5 text-[10px] font-medium text-white/75">
+                {activeCourse.tip} · Bull = soft putt
               </div>
             </div>
 
@@ -650,30 +710,38 @@ export default function PuttPuttPage() {
             </button>
           </div>
 
-          {/* Center Takeout Reminder Banner */}
-          {gameState.needsTakeout && !isRolling && (
-            <div className="absolute left-1/2 top-4 z-30 -translate-x-1/2">
+          {/* Top-Center 3-Dart Placeholder Bar (Matches All Other Games) */}
+          <div className="pointer-events-none absolute inset-x-0 top-3 z-30 flex flex-col items-center gap-2 px-4">
+            <div className="pointer-events-auto w-full max-w-[540px] lg:max-w-[min(560px,calc(100vw-540px))]">
+              <VisitDartsBar
+                darts={visitDarts}
+                canUndo={!isRolling && history.length > 0}
+                onUndoLast={handleUndo}
+                awaitingTakeout={gameState.needsTakeout}
+                onNextTurn={handleNextOrClearTakeout}
+                compact
+              />
+            </div>
+
+            {gameState.needsTakeout && !isRolling && (
               <button
                 type="button"
-                onClick={() => syncGameState({ ...gameState, needsTakeout: false })}
-                className="flex items-center gap-3 rounded-2xl border-2 border-amber-300 bg-[#0F2938]/95 px-5 py-2.5 shadow-2xl backdrop-blur-md cursor-pointer"
+                onClick={handleNextOrClearTakeout}
+                className="pointer-events-auto flex items-center gap-3 rounded-2xl border-2 border-amber-300 bg-[#0F2938]/95 px-4 py-1.5 shadow-2xl backdrop-blur-md cursor-pointer"
               >
-                <span className="font-arcade text-xl font-black uppercase tracking-wide text-amber-300">
+                <span className="font-arcade text-lg font-black uppercase tracking-wide text-amber-300">
                   Pull your darts
                 </span>
-                <span className="text-sm font-semibold text-white">
+                <span className="text-xs font-semibold text-white">
                   Next up: {activePlayer.username}
                 </span>
-                <span className="rounded-lg bg-amber-400 px-2.5 py-0.5 text-xs font-black uppercase text-slate-950">
+                <span className="rounded-lg bg-amber-400 px-2 py-0.5 text-[10px] font-black uppercase text-slate-950">
                   Ready
                 </span>
               </button>
-            </div>
-          )}
+            )}
 
-          {/* Callout Flash */}
-          {callout && (
-            <div className="pointer-events-none absolute left-1/2 top-20 z-30 -translate-x-1/2">
+            {callout && (
               <div
                 className={`rounded-2xl border-2 px-6 py-2 font-arcade text-3xl font-black uppercase tracking-wider shadow-2xl backdrop-blur-md ${
                   callout.tone === 'gold'
@@ -687,8 +755,8 @@ export default function PuttPuttPage() {
               >
                 {callout.text}
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* Scorecard Drawer */}
           {showScorecard && (
@@ -753,24 +821,9 @@ export default function PuttPuttPage() {
             </div>
           )}
 
-          {/* Board Control Numpad Drawer */}
-          {showBoardControl && (
-            <div className="fixed bottom-16 left-4 z-40 w-[330px] max-w-[92vw] rounded-2xl border border-white/25 bg-[#0F2938]/95 p-4 shadow-2xl backdrop-blur-lg">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="font-arcade text-lg font-black text-white">Manual Dart Entry</span>
-                <button
-                  type="button"
-                  onClick={() => setShowBoardControl(false)}
-                  className="rounded-lg p-1 text-white/70 hover:bg-white/10 cursor-pointer"
-                  aria-label="Close board control"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <p className="mb-2 text-[11px] font-medium text-white/75">
-                Click directly on the radar around the ball or tap a dart below. Board:{' '}
-                {autodartsConnected ? 'Live' : 'Offline'}
-              </p>
+          {/* Always-Accessible Bottom-Center Arcade Numpad with Handle */}
+          <div className="pointer-events-none fixed inset-x-0 bottom-12 z-40 flex justify-center lg:bottom-0">
+            <div className="pointer-events-auto w-full max-w-lg flex justify-center">
               <ArcadeNumpad
                 activeGooierName={activePlayer.username}
                 dartsThrownCount={activePlayer.dartsThrownThisTurn}
@@ -778,6 +831,7 @@ export default function PuttPuttPage() {
                 awaitingTakeout={gameState.needsTakeout}
                 onUndo={handleUndo}
                 onEndTurn={handleNextOrClearTakeout}
+                color="#4AC226"
                 onThrow={(score, mult) => {
                   if (mult <= 0 || score === 0) triggerDart('MISS');
                   else if (score === 25 && mult === 2) triggerDart('BULL');
@@ -789,7 +843,7 @@ export default function PuttPuttPage() {
                 }}
               />
             </div>
-          )}
+          </div>
         </>
       )}
 
@@ -909,15 +963,6 @@ export default function PuttPuttPage() {
           >
             {effectsOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
             SFX: {effectsOn ? 'On' : 'Off'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowBoardControl((v) => !v)}
-            className="flex shrink-0 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-bold whitespace-nowrap text-white hover:bg-white/20 cursor-pointer"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            Board Control
           </button>
 
           <Link

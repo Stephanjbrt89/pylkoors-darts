@@ -10,7 +10,6 @@ import {
   Music,
   RotateCcw,
   SkipForward,
-  SlidersHorizontal,
   Undo2,
   Volume2,
   VolumeX,
@@ -19,6 +18,7 @@ import {
 import { SquadSelect } from '@/components/SquadSelect';
 import { ArcadeNumpad } from '@/components/ArcadeNumpad';
 import { AutodartsStatusBadge } from '@/components/AutodartsStatusBadge';
+import { VisitDartsBar } from '@/components/VisitDartsBar';
 import { NewRecordModal, type BrokenRecordEntry } from '@/components/NewRecordModal';
 import { BankJobLogo } from '@/components/BankJobLogo';
 import { BankJobWheel } from '@/components/BankJobWheel';
@@ -61,7 +61,6 @@ export default function BankJobPage() {
 
   const [musicOn, setMusicOn] = useState(false);
   const [effectsOn, setEffectsOn] = useState(true);
-  const [showBoardControl, setShowBoardControl] = useState(false);
   const [bannerText, setBannerText] = useState<{ label: string; tone: 'gold' | 'green' | 'red' } | null>(null);
   const [wheelSpinKey, setWheelSpinKey] = useState(0);
   const [crackedCodeFlash, setCrackedCodeFlash] = useState<number | null>(null);
@@ -696,9 +695,28 @@ export default function BankJobPage() {
       </div>
 
       {/* Main Active Game Canvas */}
-      <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-3 py-4 sm:px-5 sm:py-5 lg:px-7 pb-20">
+      <div className="relative z-10 flex flex-1 flex-col items-center justify-start gap-3 px-3 pt-3 pb-20 sm:px-5 sm:pt-4 lg:px-7">
+        {/* Top-Center 3-Dart Placeholder Bar (Matches All Other Games) */}
         <div
-          className={`w-full max-w-[1440px] grid grid-cols-1 lg:grid-cols-[235px_1fr_280px] gap-4 lg:gap-6 items-center transition-opacity duration-300 ${
+          className={`w-full max-w-[1440px] flex justify-center shrink-0 transition-opacity duration-300 ${
+            isVictory || isBusted ? 'opacity-15 pointer-events-none' : 'opacity-100'
+          }`}
+        >
+          <div className="w-full max-w-[560px]">
+            <VisitDartsBar
+              darts={gameState.dartsThrownThisVisit.map((d) => d.dart)}
+              showTotal={true}
+              canUndo={history.length > 0}
+              onUndoLast={handleUndo}
+              awaitingTakeout={awaitingTakeout}
+              onNextTurn={handleNext}
+              compact
+            />
+          </div>
+        </div>
+
+        <div
+          className={`w-full max-w-[1440px] flex-1 grid grid-cols-1 lg:grid-cols-[235px_1fr_280px] gap-4 lg:gap-6 items-center transition-opacity duration-300 ${
             isVictory || isBusted ? 'opacity-15 pointer-events-none' : 'opacity-100'
           }`}
         >
@@ -1086,10 +1104,10 @@ export default function BankJobPage() {
         </div>
       )}
 
-      {/* Expandable Manual Board Control Drawer */}
-      {showBoardControl && gameState.phase === 'PLAY' && (
-        <div className="fixed inset-x-0 bottom-14 z-40 flex justify-center px-3">
-          <div className="rounded-2xl border-2 border-amber-500/60 bg-black/95 p-2 shadow-2xl">
+      {/* Always-Accessible Bottom-Center Arcade Numpad with Handle */}
+      {gameState.phase === 'PLAY' && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-12 z-40 flex justify-center lg:bottom-0">
+          <div className="pointer-events-auto w-full max-w-lg flex justify-center">
             <ArcadeNumpad
               activeGooierName={activePlayer.username}
               dartsThrownCount={gameState.dartsThrownThisVisit.length}
@@ -1138,19 +1156,6 @@ export default function BankJobPage() {
           >
             {effectsOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
             Effects: {effectsOn ? 'On' : 'Off'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowBoardControl((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider transition whitespace-nowrap cursor-pointer ${
-              showBoardControl
-                ? 'border-amber-400 bg-amber-400 text-black'
-                : 'border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-amber-400'
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            Board Control
           </button>
 
           <Link
