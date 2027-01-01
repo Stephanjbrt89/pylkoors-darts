@@ -754,6 +754,7 @@ export function CastleCrushersStage({
       hasImpacted: boolean;
       launchTime: number;
       impactTime: number;
+      wallStartMs: number;
       preShotPos: Map<string, THREE.Vector3>;
       preShotQuat: Map<string, THREE.Quaternion>;
       preShotDetonated: Set<string>;
@@ -1154,12 +1155,19 @@ export function CastleCrushersStage({
     }
 
     function fireShot(shot: ActiveCastleShot) {
-      if (activeShot) return;
+      if (activeShot) {
+        if (performance.now() - activeShot.wallStartMs > 4500) {
+          finalizeActiveShot();
+        } else {
+          return;
+        }
+      }
       undoStack.push(captureSnapshot());
       if (undoStack.length > 10) undoStack.shift();
 
       propsRef.current.onBusyChange?.(true);
-      const target = mapDartToCastleTarget(shot.segment, shot.coords);
+      try {
+        const target = mapDartToCastleTarget(shot.segment, shot.coords);
 
       if (target.isMiss) {
         if (propsRef.current.effectsOn) CastleCrushersAudio.playMiss();
@@ -1240,26 +1248,42 @@ export function CastleCrushersStage({
 
       propsRef.current.onLiveScoreChange?.(0, 0);
 
-      activeShot = {
-        id: shot.id,
-        rawSegment: target.raw,
-        isMiss: false,
-        cannonMesh,
-        cannonBody,
-        targetPos,
-        hasImpacted: false,
-        launchTime: simTime,
-        impactTime: 0,
-        preShotPos,
-        preShotQuat,
-        preShotDetonated,
-        preShotScored,
-        barrelsThisShot: 0,
-        chainCount: 0,
-        liveScore: 0,
-        liveBlocks: 0,
-        pendingBarrels: [],
-      };
+        activeShot = {
+          id: shot.id,
+          rawSegment: target.raw,
+          isMiss: false,
+          cannonMesh,
+          cannonBody,
+          targetPos,
+          hasImpacted: false,
+          launchTime: simTime,
+          impactTime: 0,
+          wallStartMs: performance.now(),
+          preShotPos,
+          preShotQuat,
+          preShotDetonated,
+          preShotScored,
+          barrelsThisShot: 0,
+          chainCount: 0,
+          liveScore: 0,
+          liveBlocks: 0,
+          pendingBarrels: [],
+        };
+      } catch (err) {
+        console.error('Castle Crushers fireShot failed:', err);
+        clearActiveProjectile();
+        propsRef.current.onLiveScoreChange?.(0, 0);
+        propsRef.current.onBusyChange?.(false);
+        propsRef.current.onShotComplete({
+          shotId: shot.id,
+          rawSegment: shot.segment || 'MISS',
+          shotScore: 0,
+          chainCount: 0,
+          barrelsBlown: 0,
+          blocksAffected: 0,
+          destroyedPct: computeDestroyedPct(),
+        });
+      }
     }
 
     function computeDestroyedPct(): number {
@@ -1541,6 +1565,10 @@ export function CastleCrushersStage({
           if (afterImpact > 2.5 || (afterImpact > 1.05 && maxSpeed < 0.7)) {
             finalizeActiveShot();
           }
+        }
+        // Hard wall-clock safety net so backgrounded tabs or stalled frames never freeze input
+        if (activeShot && performance.now() - activeShot.wallStartMs > 4800) {
+          finalizeActiveShot();
         }
       }
 

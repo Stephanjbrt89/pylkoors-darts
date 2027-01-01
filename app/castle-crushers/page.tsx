@@ -251,6 +251,8 @@ export default function CastleCrushersPage() {
     setPendingShot(null);
     setIsBusy(false);
     isBusyRef.current = false;
+    setLiveShotScore(0);
+    setLiveShotBlocks(0);
     setReactionUrl(null);
     setRecordData(null);
     finalizedMatchRef.current = null;
@@ -300,27 +302,6 @@ export default function CastleCrushersPage() {
     [syncVisitDarts]
   );
 
-  const triggerDart = useCallback(
-    (segment: string, coords?: { x: number; y: number } | null) => {
-      const current = gameStateRef.current;
-      if (!current || current.phase !== 'PLAY') return;
-
-      if (current.needsTakeout) {
-        return;
-      }
-
-      if (isBusyRef.current) {
-        if (shotQueueRef.current.length < 3) {
-          shotQueueRef.current.push({ segment, coords });
-        }
-        return;
-      }
-
-      fireShot(segment, coords);
-    },
-    [fireShot]
-  );
-
   const handleAdvanceTurn = useCallback(() => {
     const current = gameStateRef.current;
     if (!current || isBusyRef.current) return;
@@ -330,6 +311,8 @@ export default function CastleCrushersPage() {
     setHistory([]);
     setHistoryDarts([]);
     syncVisitDarts([]);
+    setLiveShotScore(0);
+    setLiveShotBlocks(0);
 
     if (current.phase === 'LEVEL_CLEAR') {
       const resumed: CastleGameState = { ...current, phase: 'PLAY' };
@@ -353,6 +336,37 @@ export default function CastleCrushersPage() {
       void ArcadeService.saveGameState(activeMatchId, next);
     }
   }, [finalizeMatch, showCallout, syncGameState, syncVisitDarts]);
+
+  const triggerDart = useCallback(
+    (segment: string, coords?: { x: number; y: number } | null) => {
+      const current = gameStateRef.current;
+      if (!current || current.phase !== 'PLAY') return;
+
+      // If a real dart lands while takeout is pending (missed Pi takeout event),
+      // seamlessly advance to the next player's fresh castle and play the dart.
+      if (current.needsTakeout) {
+        if (isBusyRef.current) return;
+        handleAdvanceTurn();
+        window.setTimeout(() => {
+          const latest = gameStateRef.current;
+          if (latest && latest.phase === 'PLAY' && !latest.needsTakeout && !isBusyRef.current) {
+            fireShot(segment, coords);
+          }
+        }, 180);
+        return;
+      }
+
+      if (isBusyRef.current) {
+        if (shotQueueRef.current.length < 3) {
+          shotQueueRef.current.push({ segment, coords });
+        }
+        return;
+      }
+
+      fireShot(segment, coords);
+    },
+    [fireShot, handleAdvanceTurn]
+  );
 
   const handleLiveScoreChange = useCallback((score: number, blocks: number) => {
     setLiveShotScore(score);
@@ -448,7 +462,6 @@ export default function CastleCrushersPage() {
     onThrow: (dart, payload) => {
       const current = gameStateRef.current;
       if (!current || current.phase !== 'PLAY') return;
-      if (current.needsTakeout) return;
       triggerDart(dart.raw || 'MISS', payload.coords || null);
     },
     onTakeout: () => {

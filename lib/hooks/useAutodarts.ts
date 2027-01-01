@@ -38,9 +38,11 @@ interface BoardManager {
   subscribers: Set<Subscriber>;
   seenEvents: string[];
   lastThrowAt: number | null;
+  destroyed: boolean;
   state: ManagerState;
   eventSource: EventSource | null;
   reconnectTimeout: ReturnType<typeof setTimeout> | null;
+  realtimeReconnectTimeout: ReturnType<typeof setTimeout> | null;
   realtimeChannel: ReturnType<typeof supabase.channel> | null;
   teardownTimeout: ReturnType<typeof setTimeout> | null;
   emit: (event: AutodartsEvent) => void;
@@ -48,10 +50,11 @@ interface BoardManager {
 }
 
 const boardManagers = new Map<string, BoardManager>();
+const pendingChannelRemovals = new Map<string, Promise<unknown>>();
 
 function getOrCreateBoardManager(boardId: string): BoardManager {
   const existing = boardManagers.get(boardId);
-  if (existing) {
+  if (existing && !existing.destroyed) {
     if (existing.teardownTimeout) {
       clearTimeout(existing.teardownTimeout);
       existing.teardownTimeout = null;
@@ -66,6 +69,7 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
     subscribers: new Set(),
     seenEvents: [],
     lastThrowAt: null,
+    destroyed: false,
     state: {
       sseConnected: false,
       realtimeConnected: false,
@@ -75,6 +79,7 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
     },
     eventSource: null,
     reconnectTimeout: null,
+    realtimeReconnectTimeout: null,
     realtimeChannel: null,
     teardownTimeout: null,
     emit(data: AutodartsEvent) {
@@ -105,16 +110,33 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
       });
     },
     destroy() {
-      if (manager.reconnectTimeout) clearTimeout(manager.reconnectTimeout);
+      manager.destroyed = true;
+      if (manager.reconnectTimeout) {
+        clearTimeout(manager.reconnectTimeout);
+        manager.reconnectTimeout = null;
+      }
+      if (manager.realtimeReconnectTimeout) {
+        clearTimeout(manager.realtimeReconnectTimeout);
+        manager.realtimeReconnectTimeout = null;
+      }
       if (manager.eventSource) {
         manager.eventSource.close();
         manager.eventSource = null;
       }
       if (manager.realtimeChannel) {
-        supabase.removeChannel(manager.realtimeChannel).catch(() => {});
+        const ch = manager.realtimeChannel;
         manager.realtimeChannel = null;
+        const removal = supabase.removeChannel(ch).catch(() => {});
+        pendingChannelRemovals.set(boardId, removal);
+        void removal.finally(() => {
+          if (pendingChannelRemovals.get(boardId) === removal) {
+            pendingChannelRemovals.delete(boardId);
+          }
+        });
       }
-      boardManagers.delete(boardId);
+      if (boardManagers.get(boardId) === manager) {
+        boardManagers.delete(boardId);
+      }
     },
   };
 
@@ -164,24 +186,64 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (supabaseUrl && supabaseKey) {
-    const channel = supabase
-      .channel(`autodarts-board:${boardId}`, {
-        config: { broadcast: { self: true } },
-      })
-      .on('broadcast', { event: 'autodarts' }, ({ payload }) => {
-        if (payload) {
-          manager.emit(payload as AutodartsEvent);
-        }
-      })
-      .subscribe((status, err) => {
-        notifyState({
-          realtimeConnected: status === 'SUBSCRIBED',
-          realtimeStatus: status,
-          lastError: err ? err.message : status === 'SUBSCRIBED' ? null : manager.state.lastError,
-        });
-      });
+    const topic = `autodarts-board:${boardId}`;
+    const connectRealtime = async () => {
+      if (manager.destroyed) return;
+      if (manager.realtimeReconnectTimeout) {
+        clearTimeout(manager.realtimeReconnectTimeout);
+        manager.realtimeReconnectTimeout = null;
+      }
 
-    manager.realtimeChannel = channel;
+      // Wait for any previous async removeChannel for this same topic to settle cleanly
+      const pending = pendingChannelRemovals.get(boardId);
+      if (pending) {
+        await pending.catch(() => {});
+        if (manager.destroyed) return;
+      }
+
+      // Remove any orphaned channel sharing the same topic before subscribing fresh
+      if (manager.realtimeChannel) {
+        const old = manager.realtimeChannel;
+        manager.realtimeChannel = null;
+        await supabase.removeChannel(old).catch(() => {});
+        if (manager.destroyed) return;
+      }
+      const existingChannels = supabase.getChannels().filter((c) => c.topic === `realtime:${topic}`);
+      if (existingChannels.length > 0) {
+        await Promise.all(existingChannels.map((c) => supabase.removeChannel(c).catch(() => {})));
+        if (manager.destroyed) return;
+      }
+
+      const channel = supabase
+        .channel(topic, {
+          config: { broadcast: { self: true } },
+        })
+        .on('broadcast', { event: 'autodarts' }, ({ payload }) => {
+          if (payload && !manager.destroyed) {
+            manager.emit(payload as AutodartsEvent);
+          }
+        })
+        .subscribe((status, err) => {
+          if (manager.destroyed || manager.realtimeChannel !== channel) return;
+          notifyState({
+            realtimeConnected: status === 'SUBSCRIBED',
+            realtimeStatus: status,
+            lastError: err ? err.message : status === 'SUBSCRIBED' ? null : manager.state.lastError,
+          });
+          if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            if (!manager.realtimeReconnectTimeout) {
+              manager.realtimeReconnectTimeout = setTimeout(() => {
+                manager.realtimeReconnectTimeout = null;
+                void connectRealtime();
+              }, 2000);
+            }
+          }
+        });
+
+      manager.realtimeChannel = channel;
+    };
+
+    void connectRealtime();
   } else {
     notifyState({
       realtimeConnected: false,
@@ -275,11 +337,12 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
       cancelled = true;
       manager.subscribers.delete(subscriber);
       if (manager.subscribers.size === 0) {
+        // Keep the board connection warm across quick page switches (Menu -> Squad -> Game)
         manager.teardownTimeout = setTimeout(() => {
           if (manager.subscribers.size === 0) {
             manager.destroy();
           }
-        }, 1500);
+        }, 15000);
       }
     };
   }, [enabled, boardId]);
