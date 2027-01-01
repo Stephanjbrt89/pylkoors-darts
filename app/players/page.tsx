@@ -14,7 +14,7 @@ import {
 } from '../../components/ArcadeSelectChrome';
 import { PortraitLightbox, type LightboxItem } from '../../components/PortraitLightbox';
 
-const LOCAL_AVATARS = Array.from({ length: 17 }, (_, i) => ({
+const LOCAL_AVATARS = Array.from({ length: 18 }, (_, i) => ({
   id: i + 1,
   label:
     i === 14
@@ -23,7 +23,9 @@ const LOCAL_AVATARS = Array.from({ length: 17 }, (_, i) => ({
         ? 'Dewo (Fighter 16)'
         : i === 16
           ? 'Skaap (Fighter 17)'
-          : `Fighter ${String(i + 1).padStart(2, '0')}`,
+          : i === 17
+            ? 'Serfie (Fighter 18)'
+            : `Fighter ${String(i + 1).padStart(2, '0')}`,
   url: `/avatars/${i + 1}.jpg`,
 }));
 
