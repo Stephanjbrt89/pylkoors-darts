@@ -46,11 +46,13 @@ RESET_COOLDOWN_SEC = float(os.getenv("RESET_COOLDOWN_SEC", "12"))
 STOPPED_STATES = ("stopped", "stop", "idle", "paused", "off", "inactive", "")
 
 sent_throw_count = 0
+sent_throw_sigs = []
 max_throws_seen = 0
 pulling_darts = False
 last_start_attempt = 0.0
 last_reset_attempt = 0.0
 takeout_empty_since = None
+ws_takeout_empty_since = None
 start_lock = threading.Lock()
 
 def try_start_detection():
@@ -73,15 +75,15 @@ def try_start_detection():
     return False
 
 def try_reset_board():
-    for method in ("PUT", "POST"):
+    for method, path in (("PUT", "/api/reset"), ("POST", "/api/reset"), ("PUT", "/api/detection/reset"), ("POST", "/api/detection/reset")):
         try:
-            url = f"{AUTODARTS_API}/api/reset"
+            url = f"{AUTODARTS_API}{path}"
             sr = requests.request(method, url, timeout=5)
-            print(f"[BRIDGE] {method} /api/reset -> {sr.status_code}", flush=True)
+            print(f"[BRIDGE] {method} {path} -> {sr.status_code}", flush=True)
             if 200 <= sr.status_code < 300:
                 return True
         except Exception as e:
-            print(f"[BRIDGE] {method} /api/reset error: {e}", flush=True)
+            print(f"[BRIDGE] {method} {path} error: {e}", flush=True)
     return False
 
 def ensure_board_started(force=False):
@@ -160,8 +162,18 @@ def on_open(ws):
     print("[BRIDGE] Connected to Autodarts WS — checking detection state...", flush=True)
     threading.Thread(target=ensure_board_started, kwargs={"force": True}, daemon=True).start()
 
+def throw_sig(t):
+    seg = t.get("segment")
+    seg_name = seg.get("name") if isinstance(seg, dict) else (t.get("segmentName") or seg or "MISS")
+    coords = t.get("coords") if isinstance(t.get("coords"), dict) else {}
+    return (
+        str(seg_name),
+        round(float(coords.get("x", 0.0)), 3) if coords.get("x") is not None else None,
+        round(float(coords.get("y", 0.0)), 3) if coords.get("y") is not None else None,
+    )
+
 def on_message(ws, raw):
-    global sent_throw_count, max_throws_seen, pulling_darts
+    global sent_throw_count, sent_throw_sigs, max_throws_seen, pulling_darts, ws_takeout_empty_since
     try:
         msg = json.loads(raw)
     except Exception:
@@ -173,6 +185,7 @@ def on_message(ws, raw):
     event = str(data.get("event", ""))
 
     status_lower = status.strip().lower()
+    event_lower = event.strip().lower()
     # Keep Autodarts active immediately if it flips back to stopped
     if data.get("running") is False or (status_lower in STOPPED_STATES and data.get("running") is not True):
         threading.Thread(target=ensure_board_started, daemon=True).start()
@@ -182,17 +195,25 @@ def on_message(ws, raw):
         return
     throws = raw_throws
 
-    # 1. Only fire TAKEOUT once all darts are removed AND Autodarts exited Takeout
+    # 1. Fire TAKEOUT once all darts are removed (with 2.5s fallback if status stays in Takeout)
     if len(throws) == 0:
         still_taking_out = (
             "takeout" in status_lower
-            and "finished" not in event.lower()
-            and "reset" not in event.lower()
+            and "finished" not in event_lower
+            and "reset" not in event_lower
         )
         if still_taking_out:
-            return
+            now_mono = time.monotonic()
+            if ws_takeout_empty_since is None:
+                ws_takeout_empty_since = now_mono
+                return
+            if (now_mono - ws_takeout_empty_since) < 2.5:
+                return
+            print("[BRIDGE] Takeout stayed empty >= 2.5s — forcing TAKEOUT & unlocking throws", flush=True)
+        ws_takeout_empty_since = None
         if max_throws_seen > 0 or sent_throw_count > 0:
             sent_throw_count = 0
+            sent_throw_sigs = []
             max_throws_seen = 0
             pulling_darts = False
             post_event({"type": "TAKEOUT", "dartsRemoved": True})
@@ -200,8 +221,29 @@ def on_message(ws, raw):
             pulling_darts = False
         return
 
-    # 2. Lock against phantom throws once darts start being pulled from the board
-    if len(throws) < max_throws_seen:
+    ws_takeout_empty_since = None
+    curr_sigs = [throw_sig(t) for t in throws]
+
+    # 2. Recover cleanly if an empty frame was missed and a brand-new turn started
+    #    (never confuse pulling 1 dart out of 3 with a new throw!)
+    is_new_turn_after_missed_empty = (
+        "takeout" not in status_lower
+        and sent_throw_count > 0
+        and len(throws) < sent_throw_count
+        and curr_sigs[0] not in sent_throw_sigs
+    )
+    if "takeout" not in status_lower and (
+        "takeout finished" in event_lower
+        or "reset" in event_lower
+        or is_new_turn_after_missed_empty
+    ):
+        print(f"[BRIDGE] New turn detected (throws={len(throws)}, prev_sent={sent_throw_count}, status='{status}') — unlocking", flush=True)
+        sent_throw_count = 0
+        sent_throw_sigs = []
+        max_throws_seen = len(throws)
+        pulling_darts = False
+    elif len(throws) < max_throws_seen:
+        # Lock against phantom throws once darts start being pulled from the board
         pulling_darts = True
     max_throws_seen = max(max_throws_seen, len(throws))
 
@@ -209,11 +251,11 @@ def on_message(ws, raw):
     if not pulling_darts:
         while sent_throw_count < min(len(throws), 3):
             t = throws[sent_throw_count]
-            seg = t.get("segment")
-            seg_name = seg.get("name") if isinstance(seg, dict) else (t.get("segmentName") or seg or "MISS")
+            sig = curr_sigs[sent_throw_count]
             sent_throw_count += 1
+            sent_throw_sigs.append(sig)
             post_event({
-                "segment": str(seg_name),
+                "segment": sig[0],
                 "dartIndex": sent_throw_count,
                 "coords": t.get("coords"),
             })
@@ -293,25 +335,37 @@ sudo systemctl status pylkoors-bridge --no-pager`;
     }
   };
 
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  const effectivelyLive = isLocalHost ? isConnected : realtimeConnected;
+  const realtimeDegraded = !isLocalHost && !realtimeConnected;
+
   return (
     <>
       <button
         onClick={() => setIsOpen(true)}
         className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/80 border border-white/10 hover:border-cyan-500/40 text-xs transition-all shadow-md group"
-        title={`Autodarts Board: ${activeBoardId}`}
+        title={`Autodarts Board: ${activeBoardId} (${realtimeStatus})`}
       >
         <span className="relative flex h-2 w-2">
-          {isConnected && (
+          {effectivelyLive && (
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
           )}
           <span
             className={`relative inline-flex rounded-full h-2 w-2 ${
-              isConnected ? 'bg-emerald-500' : 'bg-rose-500/80'
+              effectivelyLive ? 'bg-emerald-500' : realtimeDegraded && sseConnected ? 'bg-amber-400' : 'bg-rose-500/80'
             }`}
           ></span>
         </span>
         <span className="font-bold text-[11px] text-slate-300 group-hover:text-cyan-400 transition-colors uppercase tracking-wider">
-          {bridgeUpdateNeeded ? 'Update Pi Bridge' : `Autodarts ${isConnected ? 'Live' : 'Bridge'}`}
+          {bridgeUpdateNeeded
+            ? 'Update Pi Bridge'
+            : effectivelyLive
+              ? 'Autodarts Live'
+              : realtimeDegraded && sseConnected
+                ? `Autodarts ${realtimeStatus}`
+                : 'Autodarts Bridge'}
         </span>
         {bridgeUpdateNeeded && (
           <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[10px] border border-amber-400/50 animate-pulse">

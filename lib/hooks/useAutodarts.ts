@@ -44,6 +44,7 @@ interface BoardManager {
   reconnectTimeout: ReturnType<typeof setTimeout> | null;
   realtimeReconnectTimeout: ReturnType<typeof setTimeout> | null;
   realtimeChannel: ReturnType<typeof supabase.channel> | null;
+  connectGen: number;
   teardownTimeout: ReturnType<typeof setTimeout> | null;
   emit: (event: AutodartsEvent) => void;
   destroy: () => void;
@@ -81,6 +82,7 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
     reconnectTimeout: null,
     realtimeReconnectTimeout: null,
     realtimeChannel: null,
+    connectGen: 0,
     teardownTimeout: null,
     emit(data: AutodartsEvent) {
       if ('eventId' in data && data.eventId) {
@@ -111,6 +113,7 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
     },
     destroy() {
       manager.destroyed = true;
+      manager.connectGen += 1;
       if (manager.reconnectTimeout) {
         clearTimeout(manager.reconnectTimeout);
         manager.reconnectTimeout = null;
@@ -189,6 +192,7 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
     const topic = `autodarts-board:${boardId}`;
     const connectRealtime = async () => {
       if (manager.destroyed) return;
+      const myGen = ++manager.connectGen;
       if (manager.realtimeReconnectTimeout) {
         clearTimeout(manager.realtimeReconnectTimeout);
         manager.realtimeReconnectTimeout = null;
@@ -198,7 +202,7 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
       const pending = pendingChannelRemovals.get(boardId);
       if (pending) {
         await pending.catch(() => {});
-        if (manager.destroyed) return;
+        if (manager.destroyed || manager.connectGen !== myGen) return;
       }
 
       // Remove any orphaned channel sharing the same topic before subscribing fresh
@@ -206,12 +210,14 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
         const old = manager.realtimeChannel;
         manager.realtimeChannel = null;
         await supabase.removeChannel(old).catch(() => {});
-        if (manager.destroyed) return;
+        if (manager.destroyed || manager.connectGen !== myGen) return;
       }
-      const existingChannels = supabase.getChannels().filter((c) => c.topic === `realtime:${topic}`);
+      const existingChannels = supabase
+        .getChannels()
+        .filter((c) => c.topic === `realtime:${topic}` && c !== manager.realtimeChannel);
       if (existingChannels.length > 0) {
         await Promise.all(existingChannels.map((c) => supabase.removeChannel(c).catch(() => {})));
-        if (manager.destroyed) return;
+        if (manager.destroyed || manager.connectGen !== myGen) return;
       }
 
       const channel = supabase
@@ -219,12 +225,12 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
           config: { broadcast: { self: true } },
         })
         .on('broadcast', { event: 'autodarts' }, ({ payload }) => {
-          if (payload && !manager.destroyed) {
+          if (payload && !manager.destroyed && manager.realtimeChannel === channel) {
             manager.emit(payload as AutodartsEvent);
           }
         })
         .subscribe((status, err) => {
-          if (manager.destroyed || manager.realtimeChannel !== channel) return;
+          if (manager.destroyed || manager.connectGen !== myGen || manager.realtimeChannel !== channel) return;
           notifyState({
             realtimeConnected: status === 'SUBSCRIBED',
             realtimeStatus: status,

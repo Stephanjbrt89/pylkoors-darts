@@ -113,11 +113,14 @@ export default function CastleCrushersPage() {
   } | null>(null);
 
   const shotCounterRef = useRef(0);
+  const castleKeyRef = useRef(0);
   const shotQueueRef = useRef<Array<{ segment: string; coords?: { x: number; y: number } | null }>>([]);
   const gameStateRef = useRef<CastleGameState | null>(null);
   const visitDartsRef = useRef<Dart[]>([]);
   const matchIdRef = useRef<string | null>(null);
   const isBusyRef = useRef(false);
+  const pendingTakeoutRef = useRef(false);
+  const autoTakeoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const effectsOnRef = useRef(effectsOn);
   const finalizedMatchRef = useRef<string | null>(null);
   const calloutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -133,6 +136,7 @@ export default function CastleCrushersPage() {
   useEffect(() => {
     return () => {
       if (calloutTimerRef.current) clearTimeout(calloutTimerRef.current);
+      if (autoTakeoutTimerRef.current) clearTimeout(autoTakeoutTimerRef.current);
     };
   }, []);
 
@@ -243,11 +247,20 @@ export default function CastleCrushersPage() {
     const squad = customSquad || selectedSquad;
     if (squad.length === 0) return;
 
-    const initial = createCastleGameState(squad);
+    castleKeyRef.current += 1;
+    const initial: CastleGameState = {
+      ...createCastleGameState(squad),
+      castleInstanceKey: castleKeyRef.current,
+    };
     setHistory([]);
     setHistoryDarts([]);
     syncVisitDarts([]);
     shotQueueRef.current = [];
+    pendingTakeoutRef.current = false;
+    if (autoTakeoutTimerRef.current) {
+      clearTimeout(autoTakeoutTimerRef.current);
+      autoTakeoutTimerRef.current = null;
+    }
     setPendingShot(null);
     setIsBusy(false);
     isBusyRef.current = false;
@@ -308,6 +321,11 @@ export default function CastleCrushersPage() {
     if (current.phase === 'MATCH_COMPLETE') return;
 
     shotQueueRef.current = [];
+    pendingTakeoutRef.current = false;
+    if (autoTakeoutTimerRef.current) {
+      clearTimeout(autoTakeoutTimerRef.current);
+      autoTakeoutTimerRef.current = null;
+    }
     setHistory([]);
     setHistoryDarts([]);
     syncVisitDarts([]);
@@ -347,12 +365,16 @@ export default function CastleCrushersPage() {
       if (current.needsTakeout) {
         if (isBusyRef.current) return;
         handleAdvanceTurn();
+        // Mark busy immediately so a rapid second dart queues behind this first dart
+        isBusyRef.current = true;
         window.setTimeout(() => {
           const latest = gameStateRef.current;
-          if (latest && latest.phase === 'PLAY' && !latest.needsTakeout && !isBusyRef.current) {
+          if (latest && latest.phase === 'PLAY' && !latest.needsTakeout) {
             fireShot(segment, coords);
+          } else {
+            isBusyRef.current = false;
           }
-        }, 180);
+        }, 120);
         return;
       }
 
@@ -363,6 +385,7 @@ export default function CastleCrushersPage() {
         return;
       }
 
+      pendingTakeoutRef.current = false;
       fireShot(segment, coords);
     },
     [fireShot, handleAdvanceTurn]
@@ -424,6 +447,17 @@ export default function CastleCrushersPage() {
 
       if (next.needsTakeout) {
         shotQueueRef.current = [];
+        if (pendingTakeoutRef.current) {
+          pendingTakeoutRef.current = false;
+          if (autoTakeoutTimerRef.current) clearTimeout(autoTakeoutTimerRef.current);
+          autoTakeoutTimerRef.current = setTimeout(() => {
+            autoTakeoutTimerRef.current = null;
+            const latest = gameStateRef.current;
+            if (latest?.needsTakeout && !isBusyRef.current) {
+              handleAdvanceTurn();
+            }
+          }, 700);
+        }
         return;
       }
 
@@ -437,12 +471,17 @@ export default function CastleCrushersPage() {
         }, 160);
       }
     },
-    [fireShot, showCallout, syncGameState]
+    [fireShot, handleAdvanceTurn, showCallout, syncGameState]
   );
 
   const handleUndo = () => {
     if (isBusy || history.length === 0) return;
     shotQueueRef.current = [];
+    pendingTakeoutRef.current = false;
+    if (autoTakeoutTimerRef.current) {
+      clearTimeout(autoTakeoutTimerRef.current);
+      autoTakeoutTimerRef.current = null;
+    }
     const prev = history[history.length - 1];
     const prevDarts = historyDarts[historyDarts.length - 1] ?? [];
     setHistory((h) => h.slice(0, -1));
@@ -466,8 +505,19 @@ export default function CastleCrushersPage() {
     },
     onTakeout: () => {
       const current = gameStateRef.current;
-      if (current?.needsTakeout && !isBusyRef.current) {
+      if (!current || current.phase !== 'PLAY') return;
+      if (current.needsTakeout && !isBusyRef.current) {
         handleAdvanceTurn();
+        return;
+      }
+      // If darts are pulled early while the 3rd cannonball/collapse animation is still finishing,
+      // remember it and advance automatically once the final tumble completes.
+      const activeP = current.players[current.activePlayerIndex];
+      if (
+        isBusyRef.current &&
+        (current.needsTakeout || (activeP && activeP.currentTurnDarts >= CASTLE_DARTS_PER_TURN - 1))
+      ) {
+        pendingTakeoutRef.current = true;
       }
     },
     onReset: () => {
