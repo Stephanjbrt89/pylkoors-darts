@@ -14,14 +14,16 @@ import {
 } from '../../components/ArcadeSelectChrome';
 import { PortraitLightbox, type LightboxItem } from '../../components/PortraitLightbox';
 
-const LOCAL_AVATARS = Array.from({ length: 16 }, (_, i) => ({
+const LOCAL_AVATARS = Array.from({ length: 17 }, (_, i) => ({
   id: i + 1,
   label:
     i === 14
       ? 'Gerhard (Fighter 15)'
       : i === 15
         ? 'Dewo (Fighter 16)'
-        : `Fighter ${String(i + 1).padStart(2, '0')}`,
+        : i === 16
+          ? 'Skaap (Fighter 17)'
+          : `Fighter ${String(i + 1).padStart(2, '0')}`,
   url: `/avatars/${i + 1}.jpg`,
 }));
 
@@ -247,7 +249,7 @@ export default function PlayersPage() {
 
           <PylkoorsArcadeTitle className="-mb-5 sm:-mb-8 px-2" />
 
-          {/* All 16 avatars in crisp 4-column white-bordered arcade grid */}
+          {/* All 17 avatars in crisp 4-column white-bordered arcade grid */}
           <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
             {LOCAL_AVATARS.map((avatar, index) => {
               const isSelected = selectedAvatar === avatar.url;
