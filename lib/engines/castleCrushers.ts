@@ -2,8 +2,9 @@
 // Pure 5-level Castle Crushers blueprints, dartboard mapping, scoring & turn engine
 
 export const CASTLE_DARTS_PER_TURN = 3;
+export const CASTLE_MAX_DARTS_PER_LEVEL = 9;
 export const CASTLE_TOTAL_LEVELS = 5;
-export const CASTLE_CLEAR_THRESHOLD = 0.88; // 88% displaced/destroyed = fortress crushed bonus
+export const CASTLE_CLEAR_THRESHOLD = 0.9; // 90% displaced/destroyed = castle crushed & level finished
 export const CASTLE_CLEAR_BONUS = 150;
 
 export const BOARD_ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5] as const;
@@ -682,8 +683,12 @@ export interface CastlePlayerState {
   totalScore: number;
   levelScores: Record<number, number>;
   bestSingleShot: number;
+  /** Darts thrown in the current 3-dart visit (0..3) */
   currentTurnDarts: number;
+  /** Total darts thrown on this level across visits (0..9) */
+  totalLevelDarts: number;
   currentLevelScore: number;
+  clearedCurrentLevel: boolean;
 }
 
 export type CastlePhase = 'PLAY' | 'LEVEL_CLEAR' | 'MATCH_COMPLETE';
@@ -696,7 +701,10 @@ export interface CastleGameState {
   activePlayerIndex: number;
   /** Incrementing key tells the 3D stage when to rebuild a fresh copy of the castle */
   castleInstanceKey: number;
+  /** True when the dartboard is full (3 darts) or the player finished their level attempt */
   needsTakeout: boolean;
+  /** True when the player crushed the castle or used all 9 darts on this level */
+  levelFinished: boolean;
   lastShotSummary: {
     score: number;
     chain: number;
@@ -704,6 +712,7 @@ export interface CastleGameState {
     blocks: number;
     destroyedPct: number;
     clearedBonus: boolean;
+    hitDartCap: boolean;
     rawSegment: string;
   } | null;
 }
@@ -717,7 +726,9 @@ export function createCastleGameState(squad: CastlePlayerInput[]): CastleGameSta
     levelScores: {},
     bestSingleShot: 0,
     currentTurnDarts: 0,
+    totalLevelDarts: 0,
     currentLevelScore: 0,
+    clearedCurrentLevel: false,
   }));
 
   return {
@@ -727,6 +738,7 @@ export function createCastleGameState(squad: CastlePlayerInput[]): CastleGameSta
     activePlayerIndex: 0,
     castleInstanceKey: 1,
     needsTakeout: false,
+    levelFinished: false,
     lastShotSummary: null,
   };
 }
@@ -765,23 +777,25 @@ export function applyCastleShotResult(
   const player = next.players[next.activePlayerIndex];
   if (!player || next.phase !== 'PLAY') return next;
 
-  const isFirstClear =
-    payload.destroyedPct >= CASTLE_CLEAR_THRESHOLD && player.currentTurnDarts < CASTLE_DARTS_PER_TURN;
-  const alreadyAwardedBonus = player.currentLevelScore >= CASTLE_CLEAR_BONUS && payload.destroyedPct >= 1;
-  const clearBonus =
-    isFirstClear && !alreadyAwardedBonus && payload.shotScore > 0 && payload.destroyedPct >= CASTLE_CLEAR_THRESHOLD
-      ? CASTLE_CLEAR_BONUS
-      : 0;
+  const clearedNow =
+    !player.clearedCurrentLevel && payload.destroyedPct >= CASTLE_CLEAR_THRESHOLD;
+  const clearBonus = clearedNow ? CASTLE_CLEAR_BONUS : 0;
 
   const totalThisShot = Math.max(0, Math.round(payload.shotScore + clearBonus));
 
   player.currentTurnDarts += 1;
+  player.totalLevelDarts += 1;
   player.currentLevelScore += totalThisShot;
   player.totalScore += totalThisShot;
   player.levelScores[next.currentLevel] = player.currentLevelScore;
+  if (clearedNow) {
+    player.clearedCurrentLevel = true;
+  }
   if (totalThisShot > player.bestSingleShot) {
     player.bestSingleShot = totalThisShot;
   }
+
+  const hitDartCap = player.totalLevelDarts >= CASTLE_MAX_DARTS_PER_LEVEL;
 
   next.lastShotSummary = {
     score: totalThisShot,
@@ -790,10 +804,14 @@ export function applyCastleShotResult(
     blocks: payload.blocksAffected,
     destroyedPct: payload.destroyedPct,
     clearedBonus: clearBonus > 0,
+    hitDartCap,
     rawSegment: payload.rawSegment,
   };
 
-  if (player.currentTurnDarts >= CASTLE_DARTS_PER_TURN || payload.destroyedPct >= 0.96) {
+  if (clearedNow || hitDartCap) {
+    next.levelFinished = true;
+    next.needsTakeout = true;
+  } else if (player.currentTurnDarts >= CASTLE_DARTS_PER_TURN) {
     next.needsTakeout = true;
   }
 
@@ -801,22 +819,47 @@ export function applyCastleShotResult(
 }
 
 /**
- * Advances after a player finishes their 3 darts on a fresh castle:
- * - Next player gets a freshly rebuilt copy of the same level's castle.
- * - After all players finish this level, advances to the next level (or podium after Level 5).
+ * Advances after a takeout (or manual Next click):
+ * - If the player has NOT destroyed the castle and still has darts left (< 9),
+ *   keep the exact same player & damaged castle for their next 3-dart visit.
+ * - Once the castle is destroyed OR 9 darts are used:
+ *   - Next player gets a freshly rebuilt copy of the same level's castle.
+ *   - After all players finish this level, advances to the next level (or podium after Level 5).
  */
-export function advanceCastleTurn(prev: CastleGameState): CastleGameState {
+export function advanceCastleTurn(
+  prev: CastleGameState,
+  options?: { forceNextPlayer?: boolean }
+): CastleGameState {
   const next = cloneCastleGameState(prev);
   if (next.phase === 'MATCH_COMPLETE') return next;
 
   const currentPlayer = next.players[next.activePlayerIndex];
+  const shouldFinishPlayer =
+    prev.levelFinished ||
+    Boolean(options?.forceNextPlayer) ||
+    !currentPlayer ||
+    currentPlayer.totalLevelDarts >= CASTLE_MAX_DARTS_PER_LEVEL;
+
+  if (!shouldFinishPlayer && currentPlayer) {
+    // Keep attacking the same damaged castle for the next 3-dart visit!
+    currentPlayer.currentTurnDarts = 0;
+    next.needsTakeout = false;
+    next.levelFinished = false;
+    next.lastShotSummary = null;
+    next.phase = 'PLAY';
+    return next;
+  }
+
   if (currentPlayer) {
     currentPlayer.levelScores[next.currentLevel] = currentPlayer.currentLevelScore;
     currentPlayer.currentTurnDarts = 0;
+    currentPlayer.totalLevelDarts = 0;
     currentPlayer.currentLevelScore = 0;
+    currentPlayer.clearedCurrentLevel = false;
   }
 
   next.needsTakeout = false;
+  next.levelFinished = false;
   next.lastShotSummary = null;
 
   // Next player on a fresh copy of this level's castle

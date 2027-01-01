@@ -147,6 +147,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, event: ackEvent, realtime });
     }
 
+    if (body.type === 'BOARD_STATUS') {
+      const statusEvent: AutodartsEvent = {
+        type: 'BOARD_STATUS',
+        eventId,
+        boardId,
+        status: typeof body.status === 'string' ? body.status : '',
+        waitingTakeout: Boolean(body.waitingTakeout),
+        timestamp: Date.now(),
+      };
+      autodartsBus.dispatch(statusEvent, boardId);
+      const realtime = await broadcastToSupabase(boardId, statusEvent);
+      return NextResponse.json({ ok: true, event: statusEvent, realtime });
+    }
+
     // 4. Handle Standard Dart Throw Event (accepts segment string, Autodarts segment object, segmentName, or bed)
     const segmentFromBody =
       typeof body.segment === 'object' && body.segment !== null

@@ -17,6 +17,8 @@ export function AutodartsStatusBadge() {
     sseConnected,
     lastError,
     bridgeUpdateNeeded,
+    waitingForTakeout,
+    boardStatus,
     lastThrow,
     lastEventTime,
     activeBoardId,
@@ -78,6 +80,7 @@ sent_throw_count = 0
 sent_throw_sigs = []
 max_throws_seen = 0
 pulling_darts = False
+last_reported_takeout = None
 last_start_attempt = 0.0
 last_reset_attempt = 0.0
 takeout_empty_since = None
@@ -211,8 +214,19 @@ def throw_sig(t):
         round(coords["y"], 3) if coords else None,
     )
 
+def report_takeout_status(status, waiting_takeout):
+    global last_reported_takeout
+    if last_reported_takeout == waiting_takeout:
+        return
+    last_reported_takeout = waiting_takeout
+    threading.Thread(
+        target=post_event,
+        args=({"type": "BOARD_STATUS", "status": str(status), "waitingTakeout": bool(waiting_takeout)},),
+        daemon=True,
+    ).start()
+
 def on_message(ws, raw):
-    global sent_throw_count, sent_throw_sigs, max_throws_seen, pulling_darts, ws_takeout_empty_since
+    global sent_throw_count, sent_throw_sigs, max_throws_seen, pulling_darts, ws_takeout_empty_since, last_reported_takeout
     try:
         msg = json.loads(raw)
     except Exception:
@@ -225,6 +239,12 @@ def on_message(ws, raw):
 
     status_lower = status.strip().lower()
     event_lower = event.strip().lower()
+    is_takeout_state = (
+        "takeout" in status_lower
+        and "finished" not in event_lower
+        and "reset" not in event_lower
+    )
+    report_takeout_status(status, is_takeout_state)
     # Keep Autodarts active immediately if it flips back to stopped
     if data.get("running") is False or (status_lower in STOPPED_STATES and data.get("running") is not True):
         threading.Thread(target=ensure_board_started, daemon=True).start()
@@ -255,6 +275,7 @@ def on_message(ws, raw):
             sent_throw_sigs = []
             max_throws_seen = 0
             pulling_darts = False
+            last_reported_takeout = False
             post_event({"type": "TAKEOUT", "dartsRemoved": True})
         else:
             pulling_darts = False
@@ -309,7 +330,7 @@ def on_message(ws, raw):
             pulling_darts = True
 
 def perform_remote_reset():
-    global sent_throw_count, sent_throw_sigs, max_throws_seen, pulling_darts, ws_takeout_empty_since, takeout_empty_since
+    global sent_throw_count, sent_throw_sigs, max_throws_seen, pulling_darts, ws_takeout_empty_since, takeout_empty_since, last_reported_takeout
     print("[BRIDGE] Remote BOARD_RESET received — resetting local Autodarts board...", flush=True)
     ok, msg = try_reset_board()
     sent_throw_count = 0
@@ -318,6 +339,8 @@ def perform_remote_reset():
     pulling_darts = False
     ws_takeout_empty_since = None
     takeout_empty_since = None
+    if ok:
+        last_reported_takeout = False
     post_event({"type": "BOARD_RESET_ACK", "ok": ok, "message": msg})
 
 def command_ws_loop():
@@ -502,32 +525,54 @@ sudo systemctl status pylkoors-bridge --no-pager`;
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
   const effectivelyLive = isLocalHost ? isConnected : realtimeConnected;
   const realtimeDegraded = !isLocalHost && !realtimeConnected;
+  const showYellowTakeout = effectivelyLive && waitingForTakeout;
 
   return (
     <>
       <button
         onClick={() => setIsOpen(true)}
-        className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/80 border border-white/10 hover:border-cyan-500/40 text-xs transition-all shadow-md group"
-        title={`Autodarts Board: ${activeBoardId} (${realtimeStatus})`}
+        className={`flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/80 border text-xs transition-all shadow-md group ${
+          showYellowTakeout
+            ? 'border-yellow-400/70 hover:border-yellow-300'
+            : 'border-white/10 hover:border-cyan-500/40'
+        }`}
+        title={`Autodarts Board: ${activeBoardId} (${showYellowTakeout ? boardStatus || 'takeout' : realtimeStatus})`}
       >
         <span className="relative flex h-2 w-2">
-          {effectivelyLive && (
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+          {showYellowTakeout ? (
+            <>
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-yellow-300 opacity-90"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-yellow-400 animate-pulse"></span>
+            </>
+          ) : (
+            <>
+              {effectivelyLive && (
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              )}
+              <span
+                className={`relative inline-flex rounded-full h-2 w-2 ${
+                  effectivelyLive ? 'bg-emerald-500' : realtimeDegraded && sseConnected ? 'bg-amber-400' : 'bg-rose-500/80'
+                }`}
+              ></span>
+            </>
           )}
-          <span
-            className={`relative inline-flex rounded-full h-2 w-2 ${
-              effectivelyLive ? 'bg-emerald-500' : realtimeDegraded && sseConnected ? 'bg-amber-400' : 'bg-rose-500/80'
-            }`}
-          ></span>
         </span>
-        <span className="font-bold text-[11px] text-slate-300 group-hover:text-cyan-400 transition-colors uppercase tracking-wider">
+        <span
+          className={`font-bold text-[11px] transition-colors uppercase tracking-wider ${
+            showYellowTakeout
+              ? 'text-yellow-300 animate-pulse'
+              : 'text-slate-300 group-hover:text-cyan-400'
+          }`}
+        >
           {bridgeUpdateNeeded
             ? 'Update Pi Bridge'
-            : effectivelyLive
-              ? 'Autodarts Live'
-              : realtimeDegraded && sseConnected
-                ? `Autodarts ${realtimeStatus}`
-                : 'Autodarts Bridge'}
+            : showYellowTakeout
+              ? 'Takeout'
+              : effectivelyLive
+                ? 'Autodarts Live'
+                : realtimeDegraded && sseConnected
+                  ? `Autodarts ${realtimeStatus}`
+                  : 'Autodarts Bridge'}
         </span>
         {bridgeUpdateNeeded && (
           <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[10px] border border-amber-400/50 animate-pulse">
@@ -606,6 +651,17 @@ sudo systemctl status pylkoors-bridge --no-pager`;
                   </div>
                 )}
               </div>
+
+              {showYellowTakeout && (
+                <div className="p-3.5 rounded-2xl bg-yellow-500/15 border border-yellow-400/60 text-yellow-100 text-xs leading-relaxed">
+                  <p className="font-black uppercase tracking-wider text-yellow-300 mb-0.5">
+                    Waiting for Takeout ({boardStatus || 'takeoutInProgress'})
+                  </p>
+                  <p>
+                    Pull your darts from the board. If it stays yellow with an empty board, click <strong>Reset Pi Board</strong> below.
+                  </p>
+                </div>
+              )}
 
               {bridgeUpdateNeeded && (
                 <div className="p-3.5 rounded-2xl bg-amber-500/15 border border-amber-400/50 text-amber-200 text-xs leading-relaxed">

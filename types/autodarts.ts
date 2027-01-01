@@ -61,12 +61,22 @@ export interface AutodartsBoardResetAckPayload {
   timestamp?: number;
 }
 
+export interface AutodartsBoardStatusPayload {
+  type: 'BOARD_STATUS';
+  eventId?: string;
+  boardId?: string;
+  status: string;
+  waitingTakeout: boolean;
+  timestamp?: number;
+}
+
 export type AutodartsEvent = 
   | ({ type: 'THROW' } & AutodartsThrowPayload)
   | AutodartsTakeoutPayload
   | AutodartsResetPayload
   | AutodartsBoardResetPayload
-  | AutodartsBoardResetAckPayload;
+  | AutodartsBoardResetAckPayload
+  | AutodartsBoardStatusPayload;
 
 export interface AutodartsBridgeState {
   isConnected: boolean;

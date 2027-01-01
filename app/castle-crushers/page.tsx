@@ -29,6 +29,7 @@ import {
 import {
   CASTLE_BLUEPRINTS,
   CASTLE_DARTS_PER_TURN,
+  CASTLE_MAX_DARTS_PER_LEVEL,
   CASTLE_TOTAL_LEVELS,
   advanceCastleTurn,
   applyCastleShotResult,
@@ -295,7 +296,13 @@ export default function CastleCrushersPage() {
       if (!current || current.phase !== 'PLAY') return;
 
       const activeP = current.players[current.activePlayerIndex];
-      if (!activeP || current.needsTakeout || activeP.currentTurnDarts >= CASTLE_DARTS_PER_TURN) {
+      if (
+        !activeP ||
+        current.needsTakeout ||
+        current.levelFinished ||
+        activeP.currentTurnDarts >= CASTLE_DARTS_PER_TURN ||
+        activeP.totalLevelDarts >= CASTLE_MAX_DARTS_PER_LEVEL
+      ) {
         return;
       }
 
@@ -340,6 +347,8 @@ export default function CastleCrushersPage() {
       return;
     }
 
+    const wasFinishingPlayer = current.levelFinished;
+    const prevActiveName = current.players[current.activePlayerIndex]?.username;
     const next = advanceCastleTurn(current);
     syncGameState(next);
 
@@ -347,6 +356,15 @@ export default function CastleCrushersPage() {
       void finalizeMatch(next);
     } else if (next.phase === 'LEVEL_CLEAR') {
       if (effectsOnRef.current) CastleCrushersAudio.playLevelClear();
+    } else if (!wasFinishingPlayer) {
+      const stillPlayer = next.players[next.activePlayerIndex];
+      const dartsLeft = Math.max(0, CASTLE_MAX_DARTS_PER_LEVEL - (stillPlayer?.totalLevelDarts ?? 0));
+      showCallout(
+        `${prevActiveName || 'Player'} · Keep crushing!`,
+        `${dartsLeft} ${dartsLeft === 1 ? 'dart' : 'darts'} left on this castle`,
+        'slate',
+        1600
+      );
     }
 
     const activeMatchId = matchIdRef.current;
@@ -418,14 +436,26 @@ export default function CastleCrushersPage() {
       }
 
       if (result.rawSegment === 'MISS') {
-        showCallout('Miss!', 'No structural damage', 'red', 1200);
+        showCallout(
+          next.lastShotSummary?.hitDartCap ? 'Miss · 9/9 Darts' : 'Miss!',
+          next.lastShotSummary?.hitDartCap ? 'Remove darts for next player' : 'No structural damage',
+          'red',
+          next.lastShotSummary?.hitDartCap ? 1900 : 1200
+        );
       } else if (next.lastShotSummary?.clearedBonus) {
         setReactionUrl(GifService.getRandomGifUrl('BOOM'));
         showCallout(
           `+${next.lastShotSummary.score} · Crushed!`,
-          'Fortress clear bonus +150',
+          'Castle destroyed! Bonus +150',
           'gold',
-          2200
+          2400
+        );
+      } else if (next.lastShotSummary?.hitDartCap) {
+        showCallout(
+          `+${result.shotScore} · 9/9 Darts`,
+          'Max darts reached · Remove darts',
+          'gold',
+          2100
         );
       } else if (result.barrelsBlown >= 2) {
         setReactionUrl(GifService.getRandomGifUrl('BOOM'));
@@ -571,7 +601,7 @@ export default function CastleCrushersPage() {
           pendingShot={pendingShot}
           undoCounter={undoCounter}
           effectsOn={effectsOn}
-          interactive={gameState.phase === 'PLAY' && !gameState.needsTakeout && !isBusy}
+          interactive={gameState.phase === 'PLAY' && !gameState.needsTakeout && !gameState.levelFinished && !isBusy}
           onManualDart={(seg, coords) => triggerDart(seg, coords)}
           onShotComplete={handleShotComplete}
           onLiveScoreChange={handleLiveScoreChange}
@@ -588,7 +618,7 @@ export default function CastleCrushersPage() {
               Castle Crushers
             </h1>
             <p className="text-[10px] font-semibold text-[#c5d0cd] whitespace-nowrap tabular-nums">
-              {gameState.players.length} {gameState.players.length === 1 ? 'player' : 'players'} · Fresh castle each level
+              {gameState.players.length} {gameState.players.length === 1 ? 'player' : 'players'} · Crush castle or {CASTLE_MAX_DARTS_PER_LEVEL} darts max
             </p>
           </div>
         </div>
@@ -741,7 +771,9 @@ export default function CastleCrushersPage() {
                       isActive && liveShotScore > 0 ? 'text-[#ffdf5c]' : 'text-[#d4ddd9]'
                     }`}
                   >
-                    {isActive ? `Lvl: ${displayLevel}` : `Best: ${player.bestSingleShot}`}
+                    {isActive
+                      ? `${player.totalLevelDarts}/${CASTLE_MAX_DARTS_PER_LEVEL} darts · Lvl ${displayLevel}`
+                      : `Best: ${player.bestSingleShot}`}
                   </span>
                 </div>
               </div>

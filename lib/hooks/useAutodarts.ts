@@ -27,6 +27,8 @@ interface ManagerState {
   realtimeStatus: string;
   lastError: string | null;
   bridgeUpdateNeeded: boolean;
+  waitingForTakeout: boolean;
+  boardStatus: string | null;
 }
 
 type Subscriber = {
@@ -78,6 +80,8 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
       realtimeStatus: 'CONNECTING',
       lastError: null,
       bridgeUpdateNeeded: false,
+      waitingForTakeout: false,
+      boardStatus: null,
     },
     eventSource: null,
     reconnectTimeout: null,
@@ -91,17 +95,34 @@ function getOrCreateBoardManager(boardId: string): BoardManager {
         manager.seenEvents = [...manager.seenEvents.slice(-99), data.eventId];
       }
 
+      if (data.type === 'BOARD_STATUS') {
+        notifyStateRef({
+          waitingForTakeout: Boolean(data.waitingTakeout),
+          boardStatus: data.status || null,
+        });
+        return;
+      }
+
       if (data.type === 'THROW') {
         manager.lastThrowAt = Date.now();
+        if (manager.state.waitingForTakeout) {
+          notifyStateRef({ waitingForTakeout: false, boardStatus: 'throw' });
+        }
       } else if (data.type === 'TAKEOUT') {
         if (data.dartsRemoved) {
-          if (manager.state.bridgeUpdateNeeded) {
-            notifyStateRef({ bridgeUpdateNeeded: false });
+          if (manager.state.bridgeUpdateNeeded || manager.state.waitingForTakeout) {
+            notifyStateRef({
+              bridgeUpdateNeeded: false,
+              waitingForTakeout: false,
+              boardStatus: 'throw',
+            });
           }
         } else if (manager.lastThrowAt && Date.now() - manager.lastThrowAt < 2000) {
           notifyStateRef({ bridgeUpdateNeeded: true });
           return;
         }
+      } else if (data.type === 'BOARD_RESET_ACK' && data.ok) {
+        notifyStateRef({ waitingForTakeout: false, boardStatus: 'throw' });
       }
 
       manager.subscribers.forEach((sub) => {
@@ -279,6 +300,8 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
     realtimeStatus: 'CONNECTING',
     lastError: null,
     bridgeUpdateNeeded: false,
+    waitingForTakeout: false,
+    boardStatus: null,
   });
   const [lastThrow, setLastThrow] = useState<Dart | null>(null);
   const [lastEventTime, setLastEventTime] = useState<number | null>(null);
@@ -326,7 +349,7 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
           return;
         }
 
-        if (data.type === 'BOARD_RESET') {
+        if (data.type === 'BOARD_RESET' || data.type === 'BOARD_STATUS') {
           return;
         }
         if (data.type === 'BOARD_RESET_ACK') {
@@ -448,6 +471,8 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
     realtimeStatus: transportState.realtimeStatus,
     lastError: transportState.lastError,
     bridgeUpdateNeeded: transportState.bridgeUpdateNeeded,
+    waitingForTakeout: transportState.waitingForTakeout,
+    boardStatus: transportState.boardStatus,
     lastThrow,
     lastEventTime,
     lastResetAck,
