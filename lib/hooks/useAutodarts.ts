@@ -18,6 +18,7 @@ interface UseAutodartsOptions {
   onThrow?: (dart: Dart, payload: AutodartsThrowPayload) => void;
   onTakeout?: () => void;
   onReset?: () => void;
+  onBoardResetAck?: (ack: { ok: boolean; message?: string; timestamp: number }) => void;
 }
 
 interface ManagerState {
@@ -269,6 +270,7 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
     onThrow,
     onTakeout,
     onReset,
+    onBoardResetAck,
   } = options;
 
   const [transportState, setTransportState] = useState<ManagerState>({
@@ -281,6 +283,11 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
   const [lastThrow, setLastThrow] = useState<Dart | null>(null);
   const [lastEventTime, setLastEventTime] = useState<number | null>(null);
   const [activeBoardId, setActiveBoardId] = useState<string>(boardId);
+  const [lastResetAck, setLastResetAck] = useState<{
+    ok: boolean;
+    message?: string;
+    timestamp: number;
+  } | null>(null);
 
   const isConnected = transportState.realtimeConnected || transportState.sseConnected;
 
@@ -288,12 +295,14 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
   const onThrowRef = useRef(onThrow);
   const onTakeoutRef = useRef(onTakeout);
   const onResetRef = useRef(onReset);
+  const onBoardResetAckRef = useRef(onBoardResetAck);
   const matchIdRef = useRef(matchId);
 
   useEffect(() => {
     onThrowRef.current = onThrow;
     onTakeoutRef.current = onTakeout;
     onResetRef.current = onReset;
+    onBoardResetAckRef.current = onBoardResetAck;
     matchIdRef.current = matchId;
   });
 
@@ -314,6 +323,20 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
           data.matchId &&
           data.matchId !== matchIdRef.current
         ) {
+          return;
+        }
+
+        if (data.type === 'BOARD_RESET') {
+          return;
+        }
+        if (data.type === 'BOARD_RESET_ACK') {
+          const ack = {
+            ok: data.ok,
+            message: data.message,
+            timestamp: data.timestamp || Date.now(),
+          };
+          setLastResetAck(ack);
+          onBoardResetAckRef.current?.(ack);
           return;
         }
 
@@ -400,6 +423,24 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
     }
   }, [boardId]);
 
+  const resetPiBoard = useCallback(async () => {
+    try {
+      const res = await fetch('/api/autodarts/throw', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'BOARD_RESET',
+          boardId,
+        }),
+      });
+      const json = await res.json();
+      return json;
+    } catch (err) {
+      console.error('Reset Pi board failed:', err);
+      return { ok: false, error: err instanceof Error ? err.message : 'Request failed' };
+    }
+  }, [boardId]);
+
   return {
     isConnected,
     sseConnected: transportState.sseConnected,
@@ -409,8 +450,10 @@ export function useAutodarts(options: UseAutodartsOptions = {}) {
     bridgeUpdateNeeded: transportState.bridgeUpdateNeeded,
     lastThrow,
     lastEventTime,
+    lastResetAck,
     activeBoardId,
     simulateThrow,
     simulateTakeout,
+    resetPiBoard,
   };
 }

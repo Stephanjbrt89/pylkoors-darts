@@ -106,7 +106,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, event: takeoutEvent, realtime });
     }
 
-    // 3. Handle Reset / Undo Event
+    // 3. Handle Reset / Undo Event (in-game undo)
     if (body.type === 'RESET' || body.type === 'UNDO' || body.event === 'RESET') {
       const resetEvent: AutodartsEvent = {
         type: body.type === 'UNDO' ? 'UNDO' : 'RESET',
@@ -118,6 +118,33 @@ export async function POST(req: NextRequest) {
       autodartsBus.dispatch(resetEvent, boardId);
       const realtime = await broadcastToSupabase(boardId, resetEvent);
       return NextResponse.json({ ok: true, event: resetEvent, realtime });
+    }
+
+    // 3b. Handle Remote Raspberry Pi Board Reset command & acknowledgement
+    if (body.type === 'BOARD_RESET') {
+      const cmdEvent: AutodartsEvent = {
+        type: 'BOARD_RESET',
+        eventId,
+        boardId,
+        timestamp: Date.now(),
+      };
+      autodartsBus.dispatch(cmdEvent, boardId);
+      const realtime = await broadcastToSupabase(boardId, cmdEvent);
+      return NextResponse.json({ ok: true, event: cmdEvent, realtime });
+    }
+
+    if (body.type === 'BOARD_RESET_ACK') {
+      const ackEvent: AutodartsEvent = {
+        type: 'BOARD_RESET_ACK',
+        eventId,
+        boardId,
+        ok: Boolean(body.ok),
+        message: typeof body.message === 'string' ? body.message : undefined,
+        timestamp: Date.now(),
+      };
+      autodartsBus.dispatch(ackEvent, boardId);
+      const realtime = await broadcastToSupabase(boardId, ackEvent);
+      return NextResponse.json({ ok: true, event: ackEvent, realtime });
     }
 
     // 4. Handle Standard Dart Throw Event (accepts segment string, Autodarts segment object, segmentName, or bed)
@@ -143,7 +170,9 @@ export async function POST(req: NextRequest) {
     const coords =
       body.coords && typeof body.coords.x === 'number' && typeof body.coords.y === 'number'
         ? body.coords
-        : getSegmentCenterCoordinates(dart.raw);
+        : typeof body.coordsX === 'number' && typeof body.coordsY === 'number'
+          ? { x: body.coordsX, y: body.coordsY }
+          : getSegmentCenterCoordinates(dart.raw);
 
     const dartIndex =
       body.dartIndex === 1 || body.dartIndex === 2 || body.dartIndex === 3 ? body.dartIndex : 1;

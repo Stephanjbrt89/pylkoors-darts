@@ -45,10 +45,28 @@ export interface AutodartsResetPayload {
   timestamp?: number;
 }
 
+export interface AutodartsBoardResetPayload {
+  type: 'BOARD_RESET';
+  eventId?: string;
+  boardId?: string;
+  timestamp?: number;
+}
+
+export interface AutodartsBoardResetAckPayload {
+  type: 'BOARD_RESET_ACK';
+  eventId?: string;
+  boardId?: string;
+  ok: boolean;
+  message?: string;
+  timestamp?: number;
+}
+
 export type AutodartsEvent = 
   | ({ type: 'THROW' } & AutodartsThrowPayload)
   | AutodartsTakeoutPayload
-  | AutodartsResetPayload;
+  | AutodartsResetPayload
+  | AutodartsBoardResetPayload
+  | AutodartsBoardResetAckPayload;
 
 export interface AutodartsBridgeState {
   isConnected: boolean;
