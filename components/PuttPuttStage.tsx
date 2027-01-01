@@ -3,6 +3,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BALL_RADIUS,
+  BOARD_R_INNER_MAX,
+  BOARD_R_OBULL,
+  BOARD_R_OUTER_MAX,
+  BOARD_R_OUTER_MIN,
+  BOARD_R_TRIPLE_MID,
   COURSE_HEIGHT,
   COURSE_WIDTH,
   DARTBOARD_ORDER,
@@ -22,6 +27,7 @@ export interface ActiveShotRequest {
   id: number;
   segment: string;
   ringOverride?: ShotRing;
+  coords?: { x: number; y: number } | null;
 }
 
 export interface ShotResolvedPayload {
@@ -36,6 +42,7 @@ export interface ShotResolvedPayload {
   hitBooster: boolean;
   hitBelt: boolean;
   powerLabel: string;
+  powerPct: number;
   rawSegment: string;
 }
 
@@ -47,7 +54,7 @@ interface PuttPuttStageProps {
   pendingShot: ActiveShotRequest | null;
   effectsOn: boolean;
   radarInteractive: boolean;
-  onManualDart: (segment: string, ringOverride?: ShotRing) => void;
+  onManualDart: (segment: string, ringOverride?: ShotRing, coords?: { x: number; y: number } | null) => void;
   onShotComplete: (result: ShotResolvedPayload) => void;
   onRollingChange?: (rolling: boolean) => void;
 }
@@ -78,6 +85,28 @@ interface HoveredWedge {
   ring: ShotRing;
   label: string;
   angle: number;
+  /** Real Autodarts-style normalized coords (+Y up) for exact intra-wedge angle & continuous power */
+  coords?: { x: number; y: number };
+  powerPct: number;
+  estDistance: number;
+}
+
+interface LastImpactPin {
+  originX: number;
+  originY: number;
+  nx: number;
+  ny: number;
+  ring: ShotRing;
+  life: number;
+  maxLife: number;
+}
+
+interface PowerReadout {
+  segment: string;
+  label: string;
+  ring: ShotRing;
+  powerPct: number;
+  estDistance: number;
 }
 
 // Visual radar radius in course units centered on the active ball
@@ -101,33 +130,85 @@ function getRingFromRadius(dist: number): ShotRing | null {
   return null;
 }
 
-function segmentFromPointer(dx: number, dy: number): HoveredWedge | null {
+function getPowerZoneColor(ring: ShotRing): string {
+  switch (ring) {
+    case 'DBULL':
+    case 'OBULL':
+      return '#4ADE80';
+    case 'INNER':
+      return '#38BDF8';
+    case 'OUTER':
+      return '#22D3EE';
+    case 'TRIPLE':
+      return '#FACC15';
+    case 'DOUBLE':
+      return '#FB7185';
+    default:
+      return '#94A3B8';
+  }
+}
+
+function ringBoardCoordsToCanvasRadius(rNorm: number): number {
+  if (rNorm <= 0.0374) return (rNorm / 0.0374) * RADAR_R.dbull;
+  if (rNorm <= BOARD_R_OBULL) return RADAR_R.dbull + ((rNorm - 0.0374) / (BOARD_R_OBULL - 0.0374)) * (RADAR_R.obull - RADAR_R.dbull);
+  if (rNorm <= BOARD_R_INNER_MAX) return RADAR_R.obull + ((rNorm - BOARD_R_OBULL) / (BOARD_R_INNER_MAX - BOARD_R_OBULL)) * (RADAR_R.inner - RADAR_R.obull);
+  if (rNorm <= 0.6294) return RADAR_R.inner + ((rNorm - BOARD_R_INNER_MAX) / (0.6294 - BOARD_R_INNER_MAX)) * (RADAR_R.triple - RADAR_R.inner);
+  if (rNorm <= BOARD_R_OUTER_MAX) return RADAR_R.triple + ((rNorm - 0.6294) / (BOARD_R_OUTER_MAX - 0.6294)) * (RADAR_R.outer - RADAR_R.triple);
+  return RADAR_R.outer + Math.min(1, (rNorm - BOARD_R_OUTER_MAX) / (1.0 - BOARD_R_OUTER_MAX)) * (RADAR_R.double - RADAR_R.outer);
+}
+
+function segmentFromPointer(
+  dx: number,
+  dy: number,
+  ball: { x: number; y: number },
+  cup: { x: number; y: number },
+  difficulty: PuttPuttDifficulty
+): HoveredWedge | null {
   const dist = Math.hypot(dx, dy);
   const ring = getRingFromRadius(dist);
   if (!ring) return null;
 
-  if (ring === 'DBULL') return { segment: 'BULL', ring, label: 'Tap Putt', angle: 0 };
-  if (ring === 'OBULL') return { segment: '25', ring, label: 'Soft Putt', angle: 0 };
+  if (ring === 'DBULL') {
+    const shot = getShotVectorForBall('BULL', ball, cup, 'DBULL', null, difficulty);
+    return { segment: 'BULL', ring, label: shot.powerLabel, angle: shot.angle, powerPct: shot.powerPct, estDistance: shot.estDistance };
+  }
+  if (ring === 'OBULL') {
+    const shot = getShotVectorForBall('25', ball, cup, 'OBULL', null, difficulty);
+    return { segment: '25', ring, label: shot.powerLabel, angle: shot.angle, powerPct: shot.powerPct, estDistance: shot.estDistance };
+  }
 
-  let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const pointerAngle = Math.atan2(dy, dx);
+  let deg = (pointerAngle * 180) / Math.PI;
   // Convert so 0° = top (20 wedge center), clockwise
   deg = (deg + 90 + 9 + 360) % 360;
   const idx = Math.floor(deg / 18) % 20;
   const num = DARTBOARD_ORDER[idx];
   const prefix = ring === 'TRIPLE' ? 'T' : ring === 'DOUBLE' ? 'D' : 'S';
-  const label =
-    ring === 'INNER'
-      ? 'Medium Putt'
-      : ring === 'OUTER'
-        ? 'Firm Roll'
-        : ring === 'TRIPLE'
-          ? 'Power Drive'
-          : 'Max Drive';
+
+  // Map radar ring radius directly into WDF normalized dartboard radius so hover/click matches physical darts
+  let normR = BOARD_R_TRIPLE_MID;
+  if (ring === 'INNER') {
+    const t = Math.max(0, Math.min(1, (dist - RADAR_R.obull) / (RADAR_R.inner - RADAR_R.obull)));
+    normR = BOARD_R_OBULL + t * (BOARD_R_INNER_MAX - BOARD_R_OBULL);
+  } else if (ring === 'OUTER') {
+    const t = Math.max(0, Math.min(1, (dist - RADAR_R.triple) / (RADAR_R.outer - RADAR_R.triple)));
+    normR = BOARD_R_OUTER_MIN + t * (BOARD_R_OUTER_MAX - BOARD_R_OUTER_MIN);
+  } else if (ring === 'DOUBLE') {
+    normR = 0.965;
+  }
+  // Convert canvas direction (+Y down) into Autodarts Pi coords (+Y up)
+  const coords = { x: Math.cos(pointerAngle) * normR, y: -Math.sin(pointerAngle) * normR };
+  const segment = `${prefix}${num}`;
+  const shot = getShotVectorForBall(segment, ball, cup, ring, coords, difficulty);
+
   return {
-    segment: `${prefix}${num}`,
-    ring,
-    label,
-    angle: ((-90 + idx * 18) * Math.PI) / 180,
+    segment,
+    ring: shot.ring,
+    label: shot.powerLabel,
+    angle: shot.angle,
+    coords,
+    powerPct: shot.powerPct,
+    estDistance: shot.estDistance,
   };
 }
 
@@ -153,7 +234,7 @@ export function PuttPuttStage({
 }: PuttPuttStageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simRef = useRef<BallSimulationState | null>(null);
-  const shotMetaRef = useRef<{ segment: string; label: string; startedAt: number } | null>(null);
+  const shotMetaRef = useRef<{ segment: string; label: string; powerPct: number; startedAt: number } | null>(null);
   const lastShotIdRef = useRef<number>(0);
   const particlesRef = useRef<Particle[]>([]);
   const ripplesRef = useRef<Ripple[]>([]);
@@ -163,8 +244,11 @@ export function PuttPuttStage({
   const boosterPulseRef = useRef<Record<number, number>>({});
   const shakeRef = useRef(0);
   const hoveredRef = useRef<HoveredWedge | null>(null);
+  const lastPinRef = useRef<LastImpactPin | null>(null);
   const clockRef = useRef(0);
+  const readoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [hoveredTip, setHoveredTip] = useState<HoveredWedge | null>(null);
+  const [lastShotReadout, setLastShotReadout] = useState<PowerReadout | null>(null);
 
   // Refs for latest props inside rAF
   const propsRef = useRef({
@@ -197,16 +281,23 @@ export function PuttPuttStage({
     bumperPulseRef.current = {};
     slingPulseRef.current = {};
     boosterPulseRef.current = {};
+    lastPinRef.current = null;
     shakeRef.current = 0;
     propsRef.current.onRollingChange?.(false);
   }, [course.id]);
+
+  useEffect(() => {
+    return () => {
+      if (readoutTimerRef.current) clearTimeout(readoutTimerRef.current);
+    };
+  }, []);
 
   // Trigger a new shot simulation whenever pendingShot increments
   useEffect(() => {
     if (!pendingShot || pendingShot.id === lastShotIdRef.current) return;
     lastShotIdRef.current = pendingShot.id;
 
-    const { course: c, players: ps, activePlayerIndex: ai, effectsOn: sfx, onShotComplete: done, onRollingChange: rollingCb } =
+    const { course: c, difficulty: diff, players: ps, activePlayerIndex: ai, effectsOn: sfx, onShotComplete: done, onRollingChange: rollingCb } =
       propsRef.current;
     const activePlayer = ps[ai];
     if (!activePlayer) return;
@@ -215,7 +306,9 @@ export function PuttPuttStage({
       pendingShot.segment,
       { x: activePlayer.ballX, y: activePlayer.ballY },
       c.cup,
-      pendingShot.ringOverride
+      pendingShot.ringOverride,
+      pendingShot.coords,
+      diff
     );
 
     if (shot.isMiss) {
@@ -232,14 +325,38 @@ export function PuttPuttStage({
         hitBooster: false,
         hitBelt: false,
         powerLabel: 'Whiff',
+        powerPct: 0,
         rawSegment: 'MISS',
       });
       return;
     }
 
-    if (sfx) PuttPuttAudio.playStroke(Math.min(1, shot.speed / 880));
+    if (sfx) PuttPuttAudio.playStroke(Math.min(1, shot.speed / 790));
     trailRef.current = [{ x: activePlayer.ballX, y: activePlayer.ballY }];
-    shotMetaRef.current = { segment: shot.raw, label: shot.powerLabel, startedAt: clockRef.current };
+    shotMetaRef.current = { segment: shot.raw, label: shot.powerLabel, powerPct: shot.powerPct, startedAt: clockRef.current };
+
+    if (shot.boardCoords) {
+      lastPinRef.current = {
+        originX: activePlayer.ballX,
+        originY: activePlayer.ballY,
+        nx: shot.boardCoords.nx,
+        ny: shot.boardCoords.ny,
+        ring: shot.ring,
+        life: 0,
+        maxLife: 1.8,
+      };
+    }
+
+    if (readoutTimerRef.current) clearTimeout(readoutTimerRef.current);
+    setLastShotReadout({
+      segment: shot.raw,
+      label: shot.powerLabel,
+      ring: shot.ring,
+      powerPct: shot.powerPct,
+      estDistance: shot.estDistance,
+    });
+    readoutTimerRef.current = setTimeout(() => setLastShotReadout(null), 2600);
+
     simRef.current = createInitialBallSim(
       activePlayer.ballX,
       activePlayer.ballY,
@@ -253,7 +370,7 @@ export function PuttPuttStage({
       maxR: 34,
       life: 0,
       maxLife: 0.35,
-      color: '#FFFFFF',
+      color: getPowerZoneColor(shot.ring),
     });
     rollingCb?.(true);
   }, [pendingShot]);
@@ -303,7 +420,13 @@ export function PuttPuttStage({
     const pt = pointerToCourse(e.clientX, e.clientY);
     const active = propsRef.current.players[propsRef.current.activePlayerIndex];
     if (!pt || !active) return;
-    const wedge = segmentFromPointer(pt.x - active.ballX, pt.y - active.ballY);
+    const wedge = segmentFromPointer(
+      pt.x - active.ballX,
+      pt.y - active.ballY,
+      { x: active.ballX, y: active.ballY },
+      propsRef.current.course.cup,
+      propsRef.current.difficulty
+    );
     hoveredRef.current = wedge;
     setHoveredTip(wedge);
   };
@@ -318,9 +441,15 @@ export function PuttPuttStage({
     const pt = pointerToCourse(e.clientX, e.clientY);
     const active = propsRef.current.players[propsRef.current.activePlayerIndex];
     if (!pt || !active) return;
-    const wedge = segmentFromPointer(pt.x - active.ballX, pt.y - active.ballY);
+    const wedge = segmentFromPointer(
+      pt.x - active.ballX,
+      pt.y - active.ballY,
+      { x: active.ballX, y: active.ballY },
+      propsRef.current.course.cup,
+      propsRef.current.difficulty
+    );
     if (!wedge) return;
-    onManualDart(wedge.segment, wedge.ring);
+    onManualDart(wedge.segment, wedge.ring, wedge.coords || null);
   };
 
   // Main 60fps Canvas Render & Physics Loop
@@ -396,7 +525,7 @@ export function PuttPuttStage({
         }
 
         if (res.settled) {
-          const meta = shotMetaRef.current || { segment: 'S20', label: 'Putt' };
+          const meta = shotMetaRef.current || { segment: 'S20', label: 'Putt', powerPct: 54 };
           simRef.current = null;
           shotMetaRef.current = null;
           rollingCb?.(false);
@@ -412,6 +541,7 @@ export function PuttPuttStage({
             hitBooster: sim.hitBooster,
             hitBelt: sim.hitBelt,
             powerLabel: meta.label,
+            powerPct: meta.powerPct,
             rawSegment: meta.segment,
           });
         }
@@ -446,6 +576,12 @@ export function PuttPuttStage({
         r.r = r.maxR * (r.life / r.maxLife);
         return r.life < r.maxLife;
       });
+      if (lastPinRef.current) {
+        lastPinRef.current.life += dt;
+        if (lastPinRef.current.life >= lastPinRef.current.maxLife) {
+          lastPinRef.current = null;
+        }
+      }
 
       // Draw to high-DPI canvas
       const canvas = canvasRef.current;
@@ -712,6 +848,12 @@ export function PuttPuttStage({
             // On-ball translucent dartboard radar overlay (hidden while ball rolls)
             if (!sim && !activePlayer.finishedHole) {
               drawDartRadar(ctx, bx, by, hoveredRef.current, t);
+              if (hoveredRef.current) {
+                drawAimPreview(ctx, bx, by, hoveredRef.current);
+              }
+            }
+            if (lastPinRef.current) {
+              drawLastImpactPin(ctx, lastPinRef.current);
             }
             drawBall(ctx, bx, by, activePlayer.color, true, t);
           }
@@ -727,6 +869,18 @@ export function PuttPuttStage({
     return () => cancelAnimationFrame(rafId);
   }, []);
 
+  const activeReadout: PowerReadout | null =
+    hoveredTip && radarInteractive
+      ? {
+          segment: hoveredTip.segment,
+          label: hoveredTip.label,
+          ring: hoveredTip.ring,
+          powerPct: hoveredTip.powerPct,
+          estDistance: hoveredTip.estDistance,
+        }
+      : lastShotReadout;
+  const barColor = activeReadout ? getPowerZoneColor(activeReadout.ring) : '#38BDF8';
+
   return (
     <div className="relative h-full w-full select-none">
       <canvas
@@ -737,15 +891,32 @@ export function PuttPuttStage({
         className={`h-full w-full touch-none ${hoveredTip ? 'cursor-crosshair' : 'cursor-default'}`}
         aria-label={`Putt Putt course: ${course.name}`}
       />
-      {hoveredTip && radarInteractive && (
-        <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-xl border border-white/30 bg-[#0F2938]/92 px-4 py-1.5 text-center shadow-xl backdrop-blur-md">
-          <span className="font-arcade text-lg font-black tracking-wide text-amber-300">
-            {hoveredTip.segment}
-          </span>
-          <span className="mx-2 text-white/40">·</span>
-          <span className="text-xs font-bold uppercase tracking-wider text-white">
-            {hoveredTip.label}
-          </span>
+      {activeReadout && (
+        <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 min-w-[270px] rounded-2xl border border-white/30 bg-[#0F2938]/92 px-4 py-2 shadow-xl backdrop-blur-md">
+          <div className="flex items-center justify-between gap-3 leading-none">
+            <div className="flex items-baseline gap-2">
+              <span className="font-arcade text-xl font-black tracking-wide text-amber-300">
+                {activeReadout.segment}
+              </span>
+              <span className="text-xs font-bold uppercase tracking-wider text-white/90">
+                {activeReadout.label}
+              </span>
+            </div>
+            <span className="font-arcade text-lg font-black tabular-nums text-white">
+              {activeReadout.powerPct}%
+            </span>
+          </div>
+          <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-white/15">
+            <div
+              className="h-full rounded-full transition-all duration-100"
+              style={{ width: `${Math.min(100, Math.max(4, activeReadout.powerPct))}%`, backgroundColor: barColor }}
+            />
+          </div>
+          <div className="mt-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-white/65 tabular-nums">
+            <span>Soft</span>
+            <span>Roll ~{Math.round(activeReadout.estDistance)}</span>
+            <span>Max</span>
+          </div>
         </div>
       )}
     </div>
@@ -1319,5 +1490,98 @@ function drawDartRadar(
     ctx.fillText(label, tx, ty);
   }
 
+  ctx.restore();
+}
+
+function drawAimPreview(ctx: CanvasRenderingContext2D, bx: number, by: number, hovered: HoveredWedge) {
+  const color = getPowerZoneColor(hovered.ring);
+  const previewLen = Math.min(hovered.estDistance, 740);
+  const endX = bx + Math.cos(hovered.angle) * previewLen;
+  const endY = by + Math.sin(hovered.angle) * previewLen;
+  const capped = hovered.estDistance > 740;
+
+  ctx.save();
+  // Crisp dashed aim trajectory line along the exact shot angle
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
+  ctx.setLineDash([10, 9]);
+  ctx.beginPath();
+  ctx.moveTo(bx, by);
+  ctx.lineTo(endX, endY);
+  ctx.stroke();
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(bx, by);
+  ctx.lineTo(endX, endY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  if (!capped) {
+    // Bold predicted stopping-distance dot on flat turf
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(endX, endY, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Arrowhead indicating shot carries past preview range
+    const ax = endX - Math.cos(hovered.angle) * 14;
+    const ay = endY - Math.sin(hovered.angle) * 14;
+    const nx = -Math.sin(hovered.angle) * 8;
+    const ny = Math.cos(hovered.angle) * 8;
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(endX, endY);
+    ctx.lineTo(ax + nx, ay + ny);
+    ctx.lineTo(ax - nx, ay - ny);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawLastImpactPin(ctx: CanvasRenderingContext2D, pin: LastImpactPin) {
+  const progress = Math.min(1, pin.life / pin.maxLife);
+  const alpha = Math.max(0, 1 - progress * progress);
+  const normR = Math.hypot(pin.nx, pin.ny);
+  const canvasR = ringBoardCoordsToCanvasRadius(normR);
+  const angle = Math.atan2(pin.ny, pin.nx);
+  const px = pin.originX + Math.cos(angle) * canvasR;
+  const py = pin.originY + Math.sin(angle) * canvasR;
+  const color = getPowerZoneColor(pin.ring);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  // Direction ray from ball center to impact dart pin
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(pin.originX, pin.originY);
+  ctx.lineTo(px, py);
+  ctx.stroke();
+
+  // Pulsing outer ring
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(px, py, 7 + progress * 10, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Solid impact dot
+  ctx.fillStyle = color;
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
   ctx.restore();
 }

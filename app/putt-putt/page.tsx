@@ -106,7 +106,7 @@ export default function PuttPuttPage() {
   } | null>(null);
 
   const shotCounterRef = useRef(0);
-  const shotQueueRef = useRef<Array<{ segment: string; ringOverride?: ShotRing }>>([]);
+  const shotQueueRef = useRef<Array<{ segment: string; ringOverride?: ShotRing; coords?: { x: number; y: number } | null }>>([]);
   const visitDartsRef = useRef<Dart[]>([]);
   const gameStateRef = useRef<PuttPuttState | null>(null);
   const matchIdRef = useRef<string | null>(null);
@@ -242,7 +242,7 @@ export default function PuttPuttPage() {
   };
 
   const fireShot = useCallback(
-    (segment: string, ringOverride?: ShotRing) => {
+    (segment: string, ringOverride?: ShotRing, coords?: { x: number; y: number } | null) => {
       const current = gameStateRef.current;
       if (!current || current.phase !== 'PLAY') return;
 
@@ -268,25 +268,26 @@ export default function PuttPuttPage() {
         id: shotCounterRef.current,
         segment,
         ringOverride,
+        coords,
       });
     },
     [syncGameState, syncVisitDarts]
   );
 
   const triggerDart = useCallback(
-    (segment: string, ringOverride?: ShotRing) => {
+    (segment: string, ringOverride?: ShotRing, coords?: { x: number; y: number } | null) => {
       const current = gameStateRef.current;
       if (!current || current.phase !== 'PLAY') return;
 
       if (isRollingRef.current) {
         // Queue rapid real-world darts so none are ever dropped while the ball is rolling
         if (shotQueueRef.current.length < 3) {
-          shotQueueRef.current.push({ segment, ringOverride });
+          shotQueueRef.current.push({ segment, ringOverride, coords });
         }
         return;
       }
 
-      fireShot(segment, ringOverride);
+      fireShot(segment, ringOverride, coords);
     },
     [fireShot]
   );
@@ -351,7 +352,7 @@ export default function PuttPuttPage() {
         setTimeout(() => {
           const latest = gameStateRef.current;
           if (latest && latest.phase === 'PLAY' && !isRollingRef.current) {
-            fireShot(queued.segment, queued.ringOverride);
+            fireShot(queued.segment, queued.ringOverride, queued.coords);
           }
         }, 180);
       }
@@ -403,18 +404,13 @@ export default function PuttPuttPage() {
     }
   };
 
-  // Live Autodarts integration (throws, inner/outer single power from camera coords, takeout & undo)
+  // Live Autodarts integration (throws with exact camera coords for fine angle & continuous power, takeout & undo)
   useAutodarts({
     enabled: screen === 'PLAY' && gameState?.phase === 'PLAY',
     matchId: matchId || undefined,
     onThrow: (dart, payload) => {
       const seg = dart.raw || 'MISS';
-      let ringOverride: ShotRing | undefined;
-      if (dart.multiplier === 1 && dart.score >= 1 && dart.score <= 20 && payload.coords) {
-        const radius = Math.hypot(payload.coords.x, payload.coords.y);
-        ringOverride = radius > 0.56 ? 'OUTER' : 'INNER';
-      }
-      triggerDart(seg, ringOverride);
+      triggerDart(seg, undefined, payload.coords || null);
     },
     onTakeout: () => {
       const current = gameStateRef.current;

@@ -45,6 +45,7 @@ interface CastleCrushersStageProps {
   interactive: boolean;
   onManualDart: (segment: string, coords: { x: number; y: number }) => void;
   onShotComplete: (result: CastleShotResult) => void;
+  onLiveScoreChange?: (score: number, blocks: number) => void;
   onBusyChange?: (busy: boolean) => void;
 }
 
@@ -92,14 +93,25 @@ interface DebrisParticle {
   maxAge: number;
 }
 
+interface FloatingPopup {
+  el: HTMLDivElement;
+  worldPos: THREE.Vector3;
+  age: number;
+  maxAge: number;
+  active: boolean;
+}
+
+const POPUP_POOL_SIZE = 24;
+
 // Module-level reusable math helpers (zero GC inside render loop)
 const _v3A = new THREE.Vector3();
 const _v3B = new THREE.Vector3();
+const _v3Proj = new THREE.Vector3();
 const _qA = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
 
-const STONE_TINTS = [0xcfbda6, 0xc3ae94, 0xb59f83];
-const TOWER_TINTS = [0xcab7a0, 0xbea990, 0xb19b80];
+const STONE_TINTS = [0xc4ad8e, 0xb69c7c, 0xa78b6b];
+const TOWER_TINTS = [0xbda688, 0xb09778, 0xa18666];
 
 function detectSoftwareWebGL(): boolean {
   if (typeof document === 'undefined') return false;
@@ -257,7 +269,8 @@ function buildDartboardOverlay(maxAnisotropy: number): THREE.Group {
   numPlane.renderOrder = 16;
   group.add(numPlane);
 
-  group.position.set(CASTLE_BOARD_CENTER_X, CASTLE_BOARD_CENTER_Y, 2.55);
+  // Align overlay directly on z = 0 (castle center plane) to eliminate perspective parallax!
+  group.position.set(CASTLE_BOARD_CENTER_X, CASTLE_BOARD_CENTER_Y, 0.0);
   return group;
 }
 
@@ -460,9 +473,11 @@ export function CastleCrushersStage({
   interactive,
   onManualDart,
   onShotComplete,
+  onLiveScoreChange,
   onBusyChange,
 }: CastleCrushersStageProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const popupLayerRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState(false);
   const [hoverSeg, setHoverSeg] = useState<string | null>(null);
 
@@ -471,6 +486,7 @@ export function CastleCrushersStage({
     interactive,
     onManualDart,
     onShotComplete,
+    onLiveScoreChange,
     onBusyChange,
   });
 
@@ -480,9 +496,10 @@ export function CastleCrushersStage({
       interactive,
       onManualDart,
       onShotComplete,
+      onLiveScoreChange,
       onBusyChange,
     };
-  }, [effectsOn, interactive, onManualDart, onShotComplete, onBusyChange]);
+  }, [effectsOn, interactive, onManualDart, onShotComplete, onLiveScoreChange, onBusyChange]);
 
   const apiRef = useRef<{
     rebuildCastle: (lvl: number) => void;
@@ -512,7 +529,7 @@ export function CastleCrushersStage({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 0.94;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -534,7 +551,7 @@ export function CastleCrushersStage({
     const scene = new THREE.Scene();
     const skyTex = createSkyBackdropTexture();
     scene.background = skyTex;
-    scene.fog = new THREE.FogExp2(0x647573, 0.015);
+    scene.fog = new THREE.FogExp2(0x586966, 0.015);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -543,17 +560,18 @@ export function CastleCrushersStage({
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 90);
-    const baseCamPos = new THREE.Vector3(0, 5.1, 20.8);
+    const camera = new THREE.PerspectiveCamera(37, width / height, 0.5, 90);
+    // Framed closer & centered so castle fills the dartboard and top numbers clear VisitDartsBar
+    const baseCamPos = new THREE.Vector3(0, 4.35, 17.6);
     camera.position.copy(baseCamPos);
-    camera.lookAt(0, 4.35, 0);
+    camera.lookAt(0, 4.05, 0);
 
-    // Three-point warm/cool outdoor studio rig
-    const hemi = new THREE.HemisphereLight(0xeef5f4, 0x735545, 0.92);
+    // Balanced warm/cool outdoor studio rig so stone blocks & red barrels pop cleanly on TVs
+    const hemi = new THREE.HemisphereLight(0xe4eeec, 0x694c3c, 0.72);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.55);
-    keyLight.position.set(10, 16, 12);
+    const keyLight = new THREE.DirectionalLight(0xffe8c8, 1.28);
+    keyLight.position.set(10, 15, 12);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 2;
@@ -566,20 +584,20 @@ export function CastleCrushersStage({
     keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xcbe5ea, 0.55);
+    const rimLight = new THREE.DirectionalLight(0xb8dce2, 0.48);
     rimLight.position.set(-10, 9, -8);
     scene.add(rimLight);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const stoneTex = createStoneTexture('#cfc0aa', '#8b7762');
+    const stoneTex = createStoneTexture('#c3b095', '#7c6650');
     const woodTex = createStoneTexture('#674835', '#422d20');
 
-    // Translucent dartboard target ring + hover reticle
+    // Translucent dartboard target ring + hover reticle + shot impact marker (all at z = 0)
     const boardOverlay = buildDartboardOverlay(maxAniso);
     scene.add(boardOverlay);
 
     const reticle = new THREE.Mesh(
-      new THREE.RingGeometry(0.18, 0.3, 28),
+      new THREE.RingGeometry(0.16, 0.27, 28),
       new THREE.MeshBasicMaterial({
         color: 0xfde047,
         side: THREE.DoubleSide,
@@ -592,12 +610,29 @@ export function CastleCrushersStage({
     reticle.visible = false;
     scene.add(reticle);
 
-    // Invisible click plane aligned with the dartboard overlay
+    // Impact ring pulse left briefly where the last dart struck so players can verify board accuracy
+    const impactMarker = new THREE.Mesh(
+      new THREE.RingGeometry(0.18, 0.34, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xff4d4d,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0,
+        depthTest: false,
+      })
+    );
+    impactMarker.renderOrder = 22;
+    impactMarker.visible = false;
+    scene.add(impactMarker);
+    let impactMarkerAge = 99;
+    const IMPACT_MARKER_LIFE = 1.45;
+
+    // Invisible click plane aligned exactly with the dartboard overlay at z = 0
     const hitPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(CASTLE_BOARD_RADIUS * 2.15, CASTLE_BOARD_RADIUS * 2.15),
       new THREE.MeshBasicMaterial({ visible: false })
     );
-    hitPlane.position.set(CASTLE_BOARD_CENTER_X, CASTLE_BOARD_CENTER_Y, 2.55);
+    hitPlane.position.set(CASTLE_BOARD_CENTER_X, CASTLE_BOARD_CENTER_Y, 0.0);
     scene.add(hitPlane);
 
     // Castle & physics containers
@@ -636,6 +671,78 @@ export function CastleCrushersStage({
     let shakeIntensity = 0;
     let undoStack: SnapshotEntry[] = [];
 
+    // Pooled DOM floating score popups (zero WebGL blur, zero React re-renders during collapse)
+    const popupPool: FloatingPopup[] = [];
+    const popupLayer = popupLayerRef.current;
+    if (popupLayer) {
+      popupLayer.innerHTML = '';
+      for (let i = 0; i < POPUP_POOL_SIZE; i++) {
+        const el = document.createElement('div');
+        el.style.position = 'absolute';
+        el.style.left = '0';
+        el.style.top = '0';
+        el.style.pointerEvents = 'none';
+        el.style.opacity = '0';
+        el.style.willChange = 'transform, opacity';
+        el.style.fontWeight = '900';
+        el.style.textShadow = '0 2px 6px rgba(0,0,0,0.9), 0 0 12px rgba(0,0,0,0.55)';
+        el.style.whiteSpace = 'nowrap';
+        el.style.fontVariantNumeric = 'tabular-nums';
+        popupLayer.appendChild(el);
+        popupPool.push({
+          el,
+          worldPos: new THREE.Vector3(),
+          age: 0,
+          maxAge: 1.0,
+          active: false,
+        });
+      }
+    }
+
+    function clearPopups() {
+      popupPool.forEach((p) => {
+        p.active = false;
+        p.el.style.opacity = '0';
+      });
+    }
+
+    function spawnFloatingScore(
+      worldPos: THREE.Vector3,
+      label: string,
+      tone: 'stone' | 'tower' | 'barrel' | 'chain'
+    ) {
+      let slot = popupPool.find((p) => !p.active);
+      if (!slot) {
+        // Reuse oldest active slot so big barrel chains always show fresh numbers
+        slot = popupPool.reduce((oldest, curr) => (curr.age > oldest.age ? curr : oldest), popupPool[0]);
+      }
+      if (!slot) return;
+      slot.active = true;
+      slot.age = 0;
+      slot.maxAge = tone === 'barrel' || tone === 'chain' ? 1.35 : 0.95;
+      slot.worldPos.copy(worldPos);
+      slot.el.textContent = label;
+      slot.el.className = 'font-arcade tracking-wide leading-none';
+      if (tone === 'barrel') {
+        slot.el.style.fontSize = '2.1rem';
+        slot.el.style.color = '#ffdf5c';
+        slot.el.style.zIndex = '18';
+      } else if (tone === 'chain') {
+        slot.el.style.fontSize = '2.35rem';
+        slot.el.style.color = '#ff7b3b';
+        slot.el.style.zIndex = '19';
+      } else if (tone === 'tower') {
+        slot.el.style.fontSize = '1.55rem';
+        slot.el.style.color = '#ffe599';
+        slot.el.style.zIndex = '15';
+      } else {
+        slot.el.style.fontSize = '1.3rem';
+        slot.el.style.color = '#ffffff';
+        slot.el.style.zIndex = '12';
+      }
+      slot.el.style.opacity = '1';
+    }
+
     // Active projectile & detonation tracking
     let activeShot: {
       id: number;
@@ -643,6 +750,7 @@ export function CastleCrushersStage({
       isMiss: boolean;
       cannonMesh: THREE.Mesh;
       cannonBody: CANNON.Body;
+      targetPos: THREE.Vector3;
       hasImpacted: boolean;
       launchTime: number;
       impactTime: number;
@@ -652,6 +760,8 @@ export function CastleCrushersStage({
       preShotScored: Set<string>;
       barrelsThisShot: number;
       chainCount: number;
+      liveScore: number;
+      liveBlocks: number;
       pendingBarrels: Array<{ barrel: PieceRuntime; triggerAt: number; chainIdx: number }>;
     } | null = null;
 
@@ -764,6 +874,7 @@ export function CastleCrushersStage({
     function detonateBarrel(barrel: PieceRuntime, chainIdx: number) {
       if (barrel.detonated) return;
       barrel.detonated = true;
+      const wasAlreadyScored = barrel.scored || (activeShot?.preShotScored.has(barrel.spec.id) ?? false);
       barrel.scored = true;
       barrel.mesh.visible = false;
 
@@ -784,6 +895,24 @@ export function CastleCrushersStage({
       if (activeShot) {
         activeShot.barrelsThisShot += 1;
         activeShot.chainCount = Math.max(activeShot.chainCount, chainIdx + 1);
+        if (!wasAlreadyScored) {
+          activeShot.liveScore += BARREL_POINTS;
+          activeShot.liveBlocks += 1;
+          spawnFloatingScore(
+            blastPos.clone().add(new THREE.Vector3(0, 0.55, 0)),
+            `+${BARREL_POINTS} BOOM!`,
+            'barrel'
+          );
+        }
+        if (activeShot.barrelsThisShot >= 2) {
+          activeShot.liveScore += 25;
+          spawnFloatingScore(
+            blastPos.clone().add(new THREE.Vector3(0, 1.15, 0)),
+            `+25 CHAIN ×${activeShot.barrelsThisShot}`,
+            'chain'
+          );
+        }
+        propsRef.current.onLiveScoreChange?.(activeShot.liveScore, activeShot.liveBlocks);
       }
 
       // Apply radial blast impulse to every nearby piece & queue neighboring barrels
@@ -834,6 +963,9 @@ export function CastleCrushersStage({
 
     function rebuildCastle(lvl: number) {
       clearActiveProjectile();
+      clearPopups();
+      propsRef.current.onLiveScoreChange?.(0, 0);
+      impactMarker.visible = false;
       clearGroup(castleGroup);
       clearGroup(effectsGroup);
       explosions = [];
@@ -1016,6 +1148,8 @@ export function CastleCrushersStage({
           });
         }
       });
+      clearPopups();
+      propsRef.current.onLiveScoreChange?.(0, 0);
       propsRef.current.onBusyChange?.(false);
     }
 
@@ -1057,7 +1191,24 @@ export function CastleCrushersStage({
         if (p.scored) preShotScored.add(p.spec.id);
       });
 
-      const cannonGeo = new THREE.SphereGeometry(0.36, 14, 10);
+      // Cast exact sightline ray from camera through the drawn dartboard dot (zero parallax!)
+      _v3A.set(target.x, target.y, 0.0);
+      const aimWorld = _v3A.clone();
+      _v3Proj.copy(aimWorld).project(camera);
+      const aimRay = new THREE.Raycaster();
+      aimRay.setFromCamera(new THREE.Vector2(_v3Proj.x, _v3Proj.y), camera);
+      const castleHits = aimRay.intersectObjects(castleGroup.children, true);
+      const targetPos =
+        castleHits.length > 0 ? castleHits[0].point.clone() : aimWorld.clone();
+
+      // Show crisp impact ring exactly where the dart landed on the dartboard overlay
+      impactMarker.position.set(target.x, target.y, 0.02);
+      impactMarker.scale.setScalar(1);
+      impactMarker.visible = true;
+      (impactMarker.material as THREE.MeshBasicMaterial).opacity = 0.95;
+      impactMarkerAge = 0;
+
+      const cannonGeo = new THREE.SphereGeometry(0.32, 14, 10);
       const cannonMat = new THREE.MeshStandardMaterial({
         color: 0x26292e,
         roughness: 0.25,
@@ -1066,34 +1217,36 @@ export function CastleCrushersStage({
       const cannonMesh = new THREE.Mesh(cannonGeo, cannonMat);
       cannonMesh.castShadow = true;
 
-      // Launch from slightly in front of the camera straight toward the exact mapped target spot
-      const startX = target.x * 0.15;
-      const startY = Math.max(2.2, target.y * 0.35 + 1.8);
-      const startZ = 14.5;
+      // Launch straight from the camera's sightline so the cannonball flies right along the reticle
+      const startX = targetPos.x * 0.12;
+      const startY = baseCamPos.y - 0.65;
+      const startZ = 14.0;
       cannonMesh.position.set(startX, startY, startZ);
       effectsGroup.add(cannonMesh);
 
-      const flightTime = 0.28;
-      const vx = (target.x - startX) / flightTime;
-      const vy = (target.y - startY + 0.5 * 19.5 * flightTime * flightTime) / flightTime;
-      const vz = (0.05 - startZ) / flightTime;
+      const flightTime = 0.24;
+      const vx = (targetPos.x - startX) / flightTime;
+      const vy = (targetPos.y - startY + 0.5 * 19.5 * flightTime * flightTime) / flightTime;
+      const vz = (targetPos.z - startZ) / flightTime;
 
       const cannonBody = new CANNON.Body({
-        mass: 9.5,
-        shape: new CANNON.Sphere(0.36),
+        mass: 10.5,
+        shape: new CANNON.Sphere(0.32),
         position: new CANNON.Vec3(startX, startY, startZ),
         velocity: new CANNON.Vec3(vx, vy, vz),
         material: stonePhysMat,
       });
       world.addBody(cannonBody);
 
-      // Wake nearby pieces right away if cannon hits close to a barrel (extra generous Dartsee hit-feel!)
+      propsRef.current.onLiveScoreChange?.(0, 0);
+
       activeShot = {
         id: shot.id,
         rawSegment: target.raw,
         isMiss: false,
         cannonMesh,
         cannonBody,
+        targetPos,
         hasImpacted: false,
         launchTime: simTime,
         impactTime: 0,
@@ -1103,6 +1256,8 @@ export function CastleCrushersStage({
         preShotScored,
         barrelsThisShot: 0,
         chainCount: 0,
+        liveScore: 0,
+        liveBlocks: 0,
         pendingBarrels: [],
       };
     }
@@ -1127,50 +1282,42 @@ export function CastleCrushersStage({
       const shot = activeShot;
       if (!shot) return;
 
-      let shotScore = 0;
-      let blocksAffected = 0;
-
+      // Catch any piece that finished toppling right on the final tick
+      let addedAny = false;
       pieces.forEach((p) => {
-        const wasScored = shot.preShotScored.has(p.spec.id);
-        const wasDetonated = shot.preShotDetonated.has(p.spec.id);
-
-        if (p.detonated && !wasDetonated) {
-          p.scored = true;
-          shotScore += BARREL_POINTS;
-          blocksAffected += 1;
-          return;
-        }
-
-        if (wasScored || p.detonated) return;
-
+        if (p.scored || p.detonated || shot.preShotScored.has(p.spec.id)) return;
         const currPos = _v3A.set(p.body.position.x, p.body.position.y, p.body.position.z);
         const moved = currPos.distanceTo(p.restPos);
         _qA.set(p.body.quaternion.x, p.body.quaternion.y, p.body.quaternion.z, p.body.quaternion.w);
         const tilt = _qA.angleTo(p.restQuat);
-
-        if (moved > 0.4 || tilt > 0.4 || currPos.y < -0.5) {
+        if (moved > 0.36 || tilt > 0.36 || currPos.y < -0.5) {
           p.scored = true;
-          shotScore += p.spec.points;
-          blocksAffected += 1;
+          shot.liveScore += p.spec.points;
+          shot.liveBlocks += 1;
+          addedAny = true;
+          spawnFloatingScore(
+            currPos.clone().add(new THREE.Vector3(0, 0.35, 0)),
+            `+${p.spec.points}`,
+            p.spec.points >= 18 ? 'tower' : 'stone'
+          );
         }
       });
-
-      // Chain reaction multiplier bonus for blowing up multiple barrels in one shot!
-      if (shot.barrelsThisShot >= 2) {
-        shotScore += (shot.barrelsThisShot - 1) * 25;
+      if (addedAny) {
+        propsRef.current.onLiveScoreChange?.(shot.liveScore, shot.liveBlocks);
       }
 
       const result: CastleShotResult = {
         shotId: shot.id,
         rawSegment: shot.rawSegment,
-        shotScore,
+        shotScore: shot.liveScore,
         chainCount: shot.chainCount,
         barrelsBlown: shot.barrelsThisShot,
-        blocksAffected,
+        blocksAffected: shot.liveBlocks,
         destroyedPct: computeDestroyedPct(),
       };
 
       clearActiveProjectile();
+      propsRef.current.onLiveScoreChange?.(0, 0);
       propsRef.current.onBusyChange?.(false);
       propsRef.current.onShotComplete(result);
     }
@@ -1205,7 +1352,7 @@ export function CastleCrushersStage({
         setHoverSeg(null);
         return;
       }
-      reticle.position.set(hit.wx, hit.wy, 2.6);
+      reticle.position.set(hit.wx, hit.wy, 0.04);
       reticle.visible = true;
       setHoverSeg(hit.segment);
     };
@@ -1302,36 +1449,47 @@ export function CastleCrushersStage({
         );
 
         const elapsed = simTime - activeShot.launchTime;
+        const distToTarget = Math.hypot(
+          activeShot.cannonBody.position.x - activeShot.targetPos.x,
+          activeShot.cannonBody.position.y - activeShot.targetPos.y,
+          activeShot.cannonBody.position.z - activeShot.targetPos.z
+        );
 
-        // Generous proximity check as cannon passes into the castle depth plane
-        if (!activeShot.hasImpacted && (activeShot.cannonBody.position.z <= 1.2 || elapsed > 0.34)) {
+        // Trigger impact right at the exact raycasted hit point on the castle!
+        if (
+          !activeShot.hasImpacted &&
+          (distToTarget <= 0.62 || activeShot.cannonBody.position.z <= activeShot.targetPos.z + 0.15 || elapsed > 0.3)
+        ) {
           activeShot.hasImpacted = true;
           activeShot.impactTime = simTime;
-          shakeIntensity = Math.min(0.45, shakeIntensity + 0.14);
+          shakeIntensity = Math.min(0.42, shakeIntensity + 0.14);
 
-          const cx = activeShot.cannonBody.position.x;
-          const cy = activeShot.cannonBody.position.y;
-          const cz = activeShot.cannonBody.position.z;
+          const cx = activeShot.targetPos.x;
+          const cy = activeShot.targetPos.y;
+          const cz = activeShot.targetPos.z;
 
-          // Wake nearby blocks & ignite any barrel right along the shot line
+          // Precision direct impact radius + generous barrel feel
           pieces.forEach((p) => {
             if (p.detonated) return;
             const dxy = Math.hypot(p.body.position.x - cx, p.body.position.y - cy);
-            if (dxy < 2.15) {
+            const d3 = Math.hypot(p.body.position.x - cx, p.body.position.y - cy, p.body.position.z - cz);
+            if (d3 < 1.85 || dxy < 1.15) {
               p.body.wakeUp();
-              if (p.ropeConstraints && p.ropeConstraints.length > 0 && dxy < 1.65) {
+              if (p.ropeConstraints && p.ropeConstraints.length > 0 && dxy < 1.35) {
                 detachRopes(p);
               }
-              if (p.spec.kind === 'BARREL' && dxy < 1.35) {
+              if (p.spec.kind === 'BARREL' && (d3 < 1.18 || dxy < 0.92)) {
                 const queued = activeShot!.pendingBarrels.some((q) => q.barrel === p);
                 if (!queued) {
-                  activeShot!.pendingBarrels.push({ barrel: p, triggerAt: simTime + 0.03, chainIdx: 0 });
+                  activeShot!.pendingBarrels.push({ barrel: p, triggerAt: simTime + 0.02, chainIdx: 0 });
                 }
               }
             }
-            const d3 = Math.hypot(p.body.position.x - cx, p.body.position.y - cy, p.body.position.z - cz);
-            if (d3 < 1.6 && p.spec.kind !== 'BARREL') {
-              p.body.applyImpulse(new CANNON.Vec3((p.body.position.x - cx) * 4, 2.5, -5.5));
+            if (d3 < 1.45 && p.spec.kind !== 'BARREL') {
+              const force = Math.max(0.4, 1 - d3 / 1.45);
+              p.body.applyImpulse(
+                new CANNON.Vec3((p.body.position.x - cx) * 4.5 * force, 2.2 * force, -6.5 * force)
+              );
             }
           });
         }
@@ -1342,6 +1500,32 @@ export function CastleCrushersStage({
           if (ready.length > 0) {
             activeShot.pendingBarrels = activeShot.pendingBarrels.filter((q) => simTime < q.triggerAt);
             ready.forEach((q) => detonateBarrel(q.barrel, q.chainIdx));
+          }
+        }
+
+        // Score every piece LIVE the exact instant it tumbles or falls so numbers erupt from the rubble!
+        if (activeShot.hasImpacted) {
+          let newlyScored = false;
+          pieces.forEach((p) => {
+            if (p.scored || p.detonated || activeShot!.preShotScored.has(p.spec.id)) return;
+            const currPos = _v3A.set(p.body.position.x, p.body.position.y, p.body.position.z);
+            const moved = currPos.distanceTo(p.restPos);
+            _qA.set(p.body.quaternion.x, p.body.quaternion.y, p.body.quaternion.z, p.body.quaternion.w);
+            const tilt = _qA.angleTo(p.restQuat);
+            if (moved > 0.36 || tilt > 0.36 || currPos.y < -0.5) {
+              p.scored = true;
+              activeShot!.liveScore += p.spec.points;
+              activeShot!.liveBlocks += 1;
+              newlyScored = true;
+              spawnFloatingScore(
+                currPos.clone().add(new THREE.Vector3(0, 0.35, 0)),
+                `+${p.spec.points}`,
+                p.spec.points >= 18 ? 'tower' : 'stone'
+              );
+            }
+          });
+          if (newlyScored) {
+            propsRef.current.onLiveScoreChange?.(activeShot.liveScore, activeShot.liveBlocks);
           }
         }
 
@@ -1357,6 +1541,44 @@ export function CastleCrushersStage({
           if (afterImpact > 2.5 || (afterImpact > 1.05 && maxSpeed < 0.7)) {
             finalizeActiveShot();
           }
+        }
+      }
+
+      // Fade impact marker pulse cleanly
+      if (impactMarker.visible) {
+        impactMarkerAge += dt;
+        const p = impactMarkerAge / IMPACT_MARKER_LIFE;
+        if (p >= 1) {
+          impactMarker.visible = false;
+        } else {
+          impactMarker.scale.setScalar(1 + p * 0.45);
+          (impactMarker.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.92;
+        }
+      }
+
+      // Animate projected floating score popups smoothly at 60fps
+      if (popupPool.length > 0) {
+        const cw = renderer.domElement.clientWidth || window.innerWidth;
+        const ch = renderer.domElement.clientHeight || window.innerHeight;
+        for (let i = 0; i < popupPool.length; i++) {
+          const pop = popupPool[i];
+          if (!pop.active) continue;
+          pop.age += dt;
+          const t = pop.age / pop.maxAge;
+          if (t >= 1) {
+            pop.active = false;
+            pop.el.style.opacity = '0';
+            continue;
+          }
+          _v3Proj.copy(pop.worldPos);
+          _v3Proj.y += t * 1.65;
+          _v3Proj.project(camera);
+          const sx = (_v3Proj.x * 0.5 + 0.5) * cw;
+          const sy = (-_v3Proj.y * 0.5 + 0.5) * ch;
+          const popScale = t < 0.16 ? 0.6 + (t / 0.16) * 0.62 : 1.22 - Math.min(0.22, (t - 0.16) * 0.3);
+          const fade = t < 0.68 ? 1 : Math.max(0, 1 - (t - 0.68) / 0.32);
+          pop.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${popScale.toFixed(2)})`;
+          pop.el.style.opacity = fade.toFixed(2);
         }
       }
 
@@ -1497,6 +1719,8 @@ export function CastleCrushersStage({
         ref={mountRef}
         className={`h-full w-full ${interactive ? 'cursor-crosshair' : 'cursor-default'}`}
       />
+      {/* Projected live floating score popups (+10 / +18 / +45 BOOM / +25 CHAIN) */}
+      <div ref={popupLayerRef} className="pointer-events-none absolute inset-0 overflow-hidden" />
       {hoverSeg && interactive && (
         <div className="pointer-events-none absolute right-5 bottom-24 z-10 rounded-lg border border-amber-200/40 bg-black/75 px-3 py-1 font-arcade text-lg font-black text-amber-200 tabular-nums">
           Aim: {hoverSeg}

@@ -100,6 +100,8 @@ export default function CastleCrushersPage() {
   const [pendingShot, setPendingShot] = useState<ActiveCastleShot | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [undoCounter, setUndoCounter] = useState(0);
+  const [liveShotScore, setLiveShotScore] = useState(0);
+  const [liveShotBlocks, setLiveShotBlocks] = useState(0);
 
   const [callout, setCallout] = useState<{ text: string; sub?: string; tone: 'gold' | 'red' | 'slate' } | null>(null);
   const [reactionUrl, setReactionUrl] = useState<string | null>(null);
@@ -352,10 +354,17 @@ export default function CastleCrushersPage() {
     }
   }, [finalizeMatch, showCallout, syncGameState, syncVisitDarts]);
 
+  const handleLiveScoreChange = useCallback((score: number, blocks: number) => {
+    setLiveShotScore(score);
+    setLiveShotBlocks(blocks);
+  }, []);
+
   const handleShotComplete = useCallback(
     (result: CastleShotResult) => {
       isBusyRef.current = false;
       setIsBusy(false);
+      setLiveShotScore(0);
+      setLiveShotBlocks(0);
 
       const current = gameStateRef.current;
       if (!current || current.phase !== 'PLAY') {
@@ -427,6 +436,8 @@ export default function CastleCrushersPage() {
     syncVisitDarts(prevDarts);
     syncGameState({ ...prev, needsTakeout: false });
     setUndoCounter((c) => c + 1);
+    setLiveShotScore(0);
+    setLiveShotBlocks(0);
     showCallout('Dart undone', undefined, 'slate', 950);
   };
 
@@ -500,6 +511,7 @@ export default function CastleCrushersPage() {
           interactive={gameState.phase === 'PLAY' && !gameState.needsTakeout && !isBusy}
           onManualDart={(seg, coords) => triggerDart(seg, coords)}
           onShotComplete={handleShotComplete}
+          onLiveScoreChange={handleLiveScoreChange}
           onBusyChange={setIsBusy}
         />
       </div>
@@ -531,10 +543,10 @@ export default function CastleCrushersPage() {
         </div>
       </header>
 
-      {/* Top-Center 3-Dart Placeholder Bar (Matches All Other Pylkoors Games) */}
+      {/* Top-Center 3-Dart Placeholder Bar (compact so 5 / 20 / 1 stay clear!) */}
       {gameState.phase === 'PLAY' && (
-        <div className="pointer-events-none fixed inset-x-0 top-[58px] z-20 flex flex-col items-center gap-2 px-4">
-          <div className="pointer-events-auto w-full max-w-[540px]">
+        <div className="pointer-events-none fixed inset-x-0 top-[54px] z-20 flex flex-col items-center gap-2 px-4">
+          <div className="pointer-events-auto w-full max-w-[440px]">
             <VisitDartsBar
               darts={visitDarts}
               canUndo={!isBusy && history.length > 0}
@@ -545,7 +557,19 @@ export default function CastleCrushersPage() {
             />
           </div>
 
-          {callout && (
+          {/* Live tumbling shot score ticker right as blocks collapse & barrels explode */}
+          {liveShotScore > 0 && (
+            <div className="rounded-xl border-2 border-[#ffdf5c] bg-[#1b1710]/95 px-5 py-1.5 text-center shadow-2xl">
+              <p className="font-arcade text-4xl font-black uppercase leading-none tracking-wide text-[#ffdf5c] tabular-nums">
+                +{liveShotScore}
+              </p>
+              <p className="mt-0.5 text-[11px] font-bold uppercase tracking-wider text-amber-200/90 leading-none tabular-nums">
+                {liveShotBlocks} {liveShotBlocks === 1 ? 'piece' : 'pieces'} tumbling
+              </p>
+            </div>
+          )}
+
+          {liveShotScore === 0 && callout && (
             <div
               className={`rounded-xl border px-5 py-1.5 text-center shadow-xl ${
                 callout.tone === 'gold'
@@ -568,67 +592,93 @@ export default function CastleCrushersPage() {
         </div>
       )}
 
-      {/* Upper-Left Live Player Rank Cards (Dartsee-inspired silhouette, zero blur over WebGL) */}
+      {/* Upper-Left Live Player Rank Cards — large TV-readable sizing, ZERO scrollbars */}
       {gameState.phase === 'PLAY' && (
-        <aside className="pointer-events-none fixed left-3 top-[70px] z-20 flex max-h-[calc(100vh-190px)] w-[212px] flex-col gap-2 overflow-y-auto sm:left-4">
+        <aside className="pointer-events-none fixed left-3 top-[66px] z-20 flex w-[256px] flex-col gap-2.5 overflow-visible sm:left-5 sm:w-[292px]">
           {playersRanked.map(({ player, isActive }, rankIdx) => {
             const rank = rankIdx + 1;
             const rankColor =
               rank === 1 ? 'bg-[#e5a837] text-black' : rank === 2 ? 'bg-[#cbd5e1] text-black' : 'bg-[#cd7f50] text-black';
+            const compactStack = playersRanked.length >= 5;
+            const displayTotal = player.totalScore + (isActive ? liveShotScore : 0);
+            const displayLevel = player.currentLevelScore + (isActive ? liveShotScore : 0);
+
             return (
               <div
                 key={player.id}
-                className={`rounded-xl border px-2.5 py-2 shadow-lg transition-transform ${
+                className={`rounded-2xl border-2 shadow-xl transition-colors ${
+                  compactStack ? 'px-3 py-2' : 'px-3.5 py-3'
+                } ${
                   isActive
-                    ? 'border-[#67c7c2] bg-[#152427]/94 scale-[1.02]'
-                    : 'border-white/15 bg-[#141a1d]/86 opacity-90'
+                    ? 'border-[#67c7c2] bg-[#132629]/95 shadow-[0_0_24px_rgba(103,199,194,0.3)]'
+                    : 'border-white/20 bg-[#141a1d]/90'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-3 min-w-0">
                     {player.avatar_url && (
                       <img
                         src={player.avatar_url}
                         alt={player.username}
                         referrerPolicy="no-referrer"
-                        className="h-9 w-9 shrink-0 rounded-lg border border-white/25 object-cover"
+                        className={`shrink-0 rounded-xl border-2 border-white/30 object-cover ${
+                          compactStack ? 'h-10 w-10' : 'h-13 w-13 sm:h-14 sm:w-14'
+                        }`}
                       />
                     )}
                     <div className="min-w-0">
-                      <p className="truncate text-[11px] font-bold uppercase leading-tight text-white">
+                      <p
+                        className={`truncate font-black uppercase leading-tight text-white ${
+                          compactStack ? 'text-xs' : 'text-sm sm:text-base'
+                        }`}
+                      >
                         {player.username}
                       </p>
-                      <p className="font-arcade text-2xl font-black leading-none text-[#f4ead8] tabular-nums">
-                        {player.totalScore}
+                      <p
+                        className={`font-arcade font-black leading-none tabular-nums ${
+                          isActive && liveShotScore > 0 ? 'text-[#ffdf5c]' : 'text-[#f4ead8]'
+                        } ${compactStack ? 'text-3xl' : 'text-4xl sm:text-5xl'}`}
+                      >
+                        {displayTotal}
                       </p>
                     </div>
                   </div>
-                  <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black leading-none ${rankColor}`}>
+                  <span
+                    className={`shrink-0 self-start rounded-lg px-2 py-1 text-xs font-black leading-none ${rankColor}`}
+                  >
                     {formatOrdinal(rank)}
                   </span>
                 </div>
 
-                {/* 3 Dart Attempt Circles */}
-                <div className="mt-2 flex items-center justify-between border-t border-white/10 pt-1.5">
-                  <div className="flex items-center gap-2">
+                {/* 3 Dart Attempt Circles + Live Level Score */}
+                <div
+                  className={`flex items-center justify-between border-t border-white/15 ${
+                    compactStack ? 'mt-1.5 pt-1.5' : 'mt-2.5 pt-2'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
                     {[0, 1, 2].map((slot) => {
                       const used = isActive ? slot < player.currentTurnDarts : false;
                       return (
                         <span
                           key={slot}
-                          className={`h-3.5 w-3.5 rounded-full border-2 ${
+                          className={`rounded-full border-2 ${compactStack ? 'h-3.5 w-3.5' : 'h-4 w-4'} ${
                             used
                               ? 'border-white bg-white'
                               : isActive
-                                ? 'border-[#67c7c2]/80 bg-transparent'
-                                : 'border-white/25 bg-transparent'
+                                ? 'border-[#67c7c2] bg-transparent'
+                                : 'border-white/30 bg-transparent'
                           }`}
                         />
                       );
                     })}
                   </div>
-                  <span className="text-[10px] font-bold text-[#c7d0ce] tabular-nums">
-                    {isActive ? `Lvl: ${player.currentLevelScore}` : `Best: ${player.bestSingleShot}`}
+                  <span
+                    className={`font-bold tabular-nums ${compactStack ? 'text-[11px]' : 'text-xs sm:text-sm'} ${
+                      isActive && liveShotScore > 0 ? 'text-[#ffdf5c]' : 'text-[#d4ddd9]'
+                    }`}
+                  >
+                    {isActive ? `Lvl: ${displayLevel}` : `Best: ${player.bestSingleShot}`}
                   </span>
                 </div>
               </div>

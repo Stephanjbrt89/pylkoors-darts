@@ -8,10 +8,10 @@ export const CASTLE_CLEAR_BONUS = 150;
 
 export const BOARD_ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5] as const;
 
-// Dartboard projection in 3D world space (centered directly over the castle silhouette)
+// Dartboard projection in 3D world space (centered snugly over the castle silhouette at z = 0)
 export const CASTLE_BOARD_CENTER_X = 0;
-export const CASTLE_BOARD_CENTER_Y = 4.6;
-export const CASTLE_BOARD_RADIUS = 5.4;
+export const CASTLE_BOARD_CENTER_Y = 3.9;
+export const CASTLE_BOARD_RADIUS = 4.65;
 
 export type CastlePieceKind =
   | 'STONE_BLOCK'
@@ -573,21 +573,24 @@ export function mapDartToCastleTarget(
   let baseNy = 0;
   let targetAngleRad = Math.PI / 2;
   let isBull = false;
+  let prefix: 'S' | 'D' | 'T' = 'S';
 
   if (clean === 'BULL' || clean === 'DBULL' || clean === 'D25' || clean === '50') {
     baseNx = 0;
     baseNy = 0;
     isBull = true;
+    prefix = 'D';
   } else if (clean === '25' || clean === 'OBULL' || clean === 'S25' || clean === 'SBULL') {
     baseNx = 0;
-    baseNy = 0.05;
+    baseNy = 0.06;
     isBull = true;
+    prefix = 'S';
   } else {
     const m = clean.match(/^([SDT])?(\d{1,2})$/);
     if (!m) {
       return { raw: clean, x: 0, y: 0, nx: 0, ny: 0, isMiss: true };
     }
-    const prefix = m[1] || 'S';
+    prefix = (m[1] as 'S' | 'D' | 'T') || 'S';
     const num = Number(m[2]);
     const sectorIdx = BOARD_ORDER.indexOf(num as (typeof BOARD_ORDER)[number]);
     if (sectorIdx === -1) {
@@ -597,26 +600,44 @@ export function mapDartToCastleTarget(
     const angleDeg = 90 - sectorIdx * 18;
     targetAngleRad = (angleDeg * Math.PI) / 180;
 
-    // Canonical radius ratio matching standard steel-tip board proportions
-    const radius = prefix === 'D' ? 0.91 : prefix === 'T' ? 0.59 : 0.75;
+    // Canonical radius ratio matching the drawn castle dartboard rings
+    const radius = prefix === 'D' ? 0.92 : prefix === 'T' ? 0.59 : 0.755;
     baseNx = Math.cos(targetAngleRad) * radius;
     baseNy = Math.sin(targetAngleRad) * radius;
   }
 
-  // Refine with live Autodarts camera coordinates only when direction agrees with the parsed segment
+  // Refine with live Autodarts camera coordinates only when direction matches the parsed wedge,
+  // and clamp radial distance strictly inside that segment's drawn ring for rock-solid visual accuracy.
   let finalNx = baseNx;
   let finalNy = baseNy;
   if (coords && Number.isFinite(coords.x) && Number.isFinite(coords.y)) {
     const mag = Math.hypot(coords.x, coords.y);
-    if (isBull && mag <= 0.22) {
-      finalNx = coords.x;
-      finalNy = coords.y;
-    } else if (!isBull && mag >= 0.08 && mag <= 1.05) {
+    if (isBull && mag <= 0.2) {
+      const targetMag = prefix === 'D' ? Math.min(mag, 0.038) : Math.max(0.052, Math.min(mag, 0.098));
+      if (mag > 0.001) {
+        finalNx = (coords.x / mag) * targetMag;
+        finalNy = (coords.y / mag) * targetMag;
+      } else {
+        finalNx = baseNx;
+        finalNy = baseNy;
+      }
+    } else if (!isBull && mag >= 0.06 && mag <= 1.08) {
       const dot = (coords.x * Math.cos(targetAngleRad) + coords.y * Math.sin(targetAngleRad)) / mag;
-      // Within ~22 deg of the parsed wedge center -> trust exact camera sub-wedge aim
-      if (dot > 0.92) {
-        finalNx = coords.x;
-        finalNy = coords.y;
+      // Within ~19 deg of parsed wedge center -> trust exact sub-wedge direction & ring position
+      if (dot > 0.94) {
+        let clampedMag = mag;
+        if (prefix === 'D') {
+          clampedMag = Math.max(0.87, Math.min(mag, 0.98));
+        } else if (prefix === 'T') {
+          clampedMag = Math.max(0.535, Math.min(mag, 0.645));
+        } else {
+          // Single covers inner single (0.12..0.51) and outer single (0.67..0.84)
+          clampedMag = mag < 0.59
+            ? Math.max(0.13, Math.min(mag, 0.505))
+            : Math.max(0.675, Math.min(mag, 0.84));
+        }
+        finalNx = (coords.x / mag) * clampedMag;
+        finalNy = (coords.y / mag) * clampedMag;
       }
     }
   }

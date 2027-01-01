@@ -155,11 +155,25 @@ export const PUTT_PUTT_DIFFICULTIES: Record<PuttPuttDifficulty, DifficultyConfig
   },
 };
 
+export const PUTT_PUTT_MAX_SPEED = 790;
+// Official WDF steel-tip dartboard normalized radii (relative to outer Double wire = 1.0, 170mm)
+export const BOARD_R_DBULL = 0.0374;
+export const BOARD_R_OBULL = 0.0941;
+export const BOARD_R_INNER_MAX = 0.5824;
+export const BOARD_R_TRIPLE_MID = 0.6059;
+export const BOARD_R_OUTER_MIN = 0.6294;
+export const BOARD_R_OUTER_MAX = 0.9529;
+
 export interface ShotVector {
   raw: string;
-  angle: number; // radians
+  angle: number; // radians (canvas space: +X right, +Y down)
   speed: number; // u/s
   powerLabel: string;
+  ring: ShotRing;
+  powerPct: number; // 0..100 for TV power bar
+  estDistance: number; // estimated flat-turf roll distance in course units
+  /** Normalized dartboard impact position for visual pin (+X right, +Y down) */
+  boardCoords?: { nx: number; ny: number };
   isMiss: boolean;
 }
 
@@ -174,31 +188,165 @@ export function ringToSpeed(ring: ShotRing): { speed: number; label: string } {
     case 'INNER':
       return { speed: 430, label: 'Medium Putt' };
     case 'OUTER':
-      return { speed: 540, label: 'Firm Roll' };
+      return { speed: 560, label: 'Firm Roll' };
     case 'TRIPLE':
-      return { speed: 700, label: 'Power Drive' };
+      return { speed: 680, label: 'Power Drive' };
     case 'DOUBLE':
-      return { speed: 880, label: 'Max Drive' };
+      return { speed: 790, label: 'Max Drive' };
     default:
       return { speed: 0, label: 'Whiff' };
   }
 }
 
+export function estimateFlatRollDistance(speed: number, difficulty: PuttPuttDifficulty = 'MEDIUM'): number {
+  const decel = PUTT_PUTT_DIFFICULTIES[difficulty].turfDecel;
+  return (speed * speed) / (2 * decel);
+}
+
+/** Smoothly maps a distance (course units) to initial speed for a given difficulty */
+function speedForDistance(dist: number, difficulty: PuttPuttDifficulty = 'MEDIUM'): number {
+  const decel = PUTT_PUTT_DIFFICULTIES[difficulty].turfDecel;
+  return Math.sqrt(Math.max(0, 2 * decel * dist));
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function speedToPowerPct(speed: number): number {
+  if (speed <= 0) return 0;
+  return Math.round(clamp01(speed / PUTT_PUTT_MAX_SPEED) * 100);
+}
+
+function getRingLabel(ring: ShotRing): string {
+  switch (ring) {
+    case 'DBULL':
+      return 'Tap Putt';
+    case 'OBULL':
+      return 'Soft Putt';
+    case 'INNER':
+      return 'Medium Putt';
+    case 'OUTER':
+      return 'Firm Roll';
+    case 'TRIPLE':
+      return 'Power Drive';
+    case 'DOUBLE':
+      return 'Max Drive';
+    default:
+      return 'Whiff';
+  }
+}
+
+export function getCanonicalBoardCoords(angle: number, ring: ShotRing): { nx: number; ny: number } {
+  let r = 0;
+  if (ring === 'DBULL') r = 0;
+  else if (ring === 'OBULL') r = 0.068;
+  else if (ring === 'INNER') r = 0.34;
+  else if (ring === 'TRIPLE') r = BOARD_R_TRIPLE_MID;
+  else if (ring === 'OUTER') r = 0.79;
+  else if (ring === 'DOUBLE') r = 0.965;
+  return { nx: Math.cos(angle) * r, ny: Math.sin(angle) * r };
+}
+
+/**
+ * Normalizes incoming Autodarts camera coordinates into canvas unit-circle space (+X right, +Y down)
+ * while strictly validating direction against the parsed segment wedge center.
+ * Handles both real Autodarts Pi (+Y up) and synthetic fallback (+Y down) seamlessly.
+ */
+function orientCoordsToWedge(
+  coords: { x: number; y: number } | null | undefined,
+  wedgeCenterAngle: number,
+  isBull: boolean
+): { nx: number; ny: number; r: number } | null {
+  if (!coords || !Number.isFinite(coords.x) || !Number.isFinite(coords.y)) return null;
+  let cx = coords.x;
+  let cy = coords.y;
+  let mag = Math.hypot(cx, cy);
+
+  // Guard against unnormalized millimeter payloads (0..170 mm steel-tip radius)
+  if (mag > 1.25 && mag <= 215) {
+    cx /= 170;
+    cy /= 170;
+    mag = Math.hypot(cx, cy);
+  }
+  if (mag > 1.2) return null;
+
+  if (isBull) {
+    if (mag > 0.22) return null;
+    // Real Autodarts Pi uses +Y up -> canvas +Y down
+    return { nx: cx, ny: -cy, r: mag };
+  }
+
+  if (mag < 0.06) return null;
+  const dirX = Math.cos(wedgeCenterAngle);
+  const dirY = Math.sin(wedgeCenterAngle);
+
+  // Primary: real Autodarts Pi coordinate system (+Y up -> canvas -y)
+  const piDot = (cx * dirX + -cy * dirY) / mag;
+  if (piDot > 0.945) {
+    return { nx: cx, ny: -cy, r: mag };
+  }
+
+  // Fallback: synthetic / canvas coordinate system (+Y down -> canvas +y)
+  const canvasDot = (cx * dirX + cy * dirY) / mag;
+  if (canvasDot > 0.945) {
+    return { nx: cx, ny: cy, r: mag };
+  }
+
+  return null;
+}
+
+/** Smooth angular difference (wrapped to [-PI, PI]) */
+function wrapAngleDiff(a: number, b: number): number {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
 export function dartSegmentToShot(segment: string, ringOverride?: ShotRing): ShotVector {
   const clean = (segment || '').trim().toUpperCase();
   if (!clean || clean === 'MISS' || clean === 'OUT' || clean === '0' || clean === 'M' || /^M\d+$/.test(clean)) {
-    return { raw: 'MISS', angle: 0, speed: 0, powerLabel: 'Whiff', isMiss: true };
+    return {
+      raw: 'MISS',
+      angle: 0,
+      speed: 0,
+      powerLabel: 'Whiff',
+      ring: 'MISS',
+      powerPct: 0,
+      estDistance: 0,
+      isMiss: true,
+    };
   }
 
-  // Bullseye defaults slightly toward the cup direction when called via helper;
-  // in engine throwDart we override bull angle toward the cup for intuitive soft putts!
+  // Bullseye defaults toward left until getShotVectorForBall aims straight at the cup
   if (clean === 'BULL' || clean === 'DBULL' || clean === 'D25' || clean === '50' || clean === 'BULLSEYE') {
     const p = ringToSpeed('DBULL');
-    return { raw: 'BULL', angle: Math.PI, speed: p.speed, powerLabel: p.label, isMiss: false };
+    return {
+      raw: 'BULL',
+      angle: Math.PI,
+      speed: p.speed,
+      powerLabel: p.label,
+      ring: 'DBULL',
+      powerPct: speedToPowerPct(p.speed),
+      estDistance: estimateFlatRollDistance(p.speed, 'MEDIUM'),
+      boardCoords: { nx: 0, ny: 0 },
+      isMiss: false,
+    };
   }
   if (clean === '25' || clean === 'SBULL' || clean === 'OBULL' || clean === 'S25') {
     const p = ringToSpeed('OBULL');
-    return { raw: '25', angle: Math.PI, speed: p.speed, powerLabel: p.label, isMiss: false };
+    return {
+      raw: '25',
+      angle: Math.PI,
+      speed: p.speed,
+      powerLabel: p.label,
+      ring: 'OBULL',
+      powerPct: speedToPowerPct(p.speed),
+      estDistance: estimateFlatRollDistance(p.speed, 'MEDIUM'),
+      boardCoords: { nx: 0, ny: -0.068 },
+      isMiss: false,
+    };
   }
 
   const prefix = clean.charAt(0);
@@ -211,37 +359,135 @@ export function dartSegmentToShot(segment: string, ringOverride?: ShotRing): Sho
   const num = parseInt(numStr, 10);
   const idx = DARTBOARD_ORDER.indexOf(num as (typeof DARTBOARD_ORDER)[number]);
   if (idx === -1) {
-    return { raw: 'MISS', angle: 0, speed: 0, powerLabel: 'Whiff', isMiss: true };
+    return {
+      raw: 'MISS',
+      angle: 0,
+      speed: 0,
+      powerLabel: 'Whiff',
+      ring: 'MISS',
+      powerPct: 0,
+      estDistance: 0,
+      isMiss: true,
+    };
   }
 
-  // Standard dartboard angle: 20 is at top (-PI/2), clockwise 18° per wedge
+  // Standard dartboard angle in canvas space: 20 is at top (-PI/2), clockwise 18° per wedge
   const angle = ((-90 + idx * 18) * Math.PI) / 180;
-  let ring: ShotRing = mult === 3 ? 'TRIPLE' : mult === 2 ? 'DOUBLE' : 'OUTER';
+  let ring: ShotRing = mult === 3 ? 'TRIPLE' : mult === 2 ? 'DOUBLE' : 'INNER';
   if (ringOverride && ringOverride !== 'MISS' && ringOverride !== 'DBULL' && ringOverride !== 'OBULL') {
     ring = ringOverride;
-  } else if (mult === 1) {
-    ring = 'INNER';
   }
   const p = ringToSpeed(ring);
   const raw = `${mult === 3 ? 'T' : mult === 2 ? 'D' : 'S'}${num}`;
-  return { raw, angle, speed: p.speed, powerLabel: p.label, isMiss: false };
+  return {
+    raw,
+    angle,
+    speed: p.speed,
+    powerLabel: p.label,
+    ring,
+    powerPct: speedToPowerPct(p.speed),
+    estDistance: estimateFlatRollDistance(p.speed, 'MEDIUM'),
+    boardCoords: getCanonicalBoardCoords(angle, ring),
+    isMiss: false,
+  };
 }
 
 export function getShotVectorForBall(
   segment: string,
   ball: Point2D,
   cup: Point2D,
-  ringOverride?: ShotRing
+  ringOverride?: ShotRing,
+  coords?: { x: number; y: number } | null,
+  difficulty: PuttPuttDifficulty = 'MEDIUM'
 ): ShotVector {
-  const shot = dartSegmentToShot(segment, ringOverride);
-  // Soft bull putts roll gently straight toward the hole — super rewarding and intuitive
-  if (shot.raw === 'BULL' || shot.raw === '25') {
+  const base = dartSegmentToShot(segment, ringOverride);
+  if (base.isMiss) return base;
+
+  // Soft bull putts roll gently straight toward the hole — super rewarding and intuitive.
+  // For very close tap-ins (< 44px), ease DBULL speed down so a dead-center tap drops cleanly.
+  if (base.raw === 'BULL' || base.raw === '25') {
     const dx = cup.x - ball.x;
     const dy = cup.y - ball.y;
-    const angle = Math.atan2(dy, dx);
-    return { ...shot, angle };
+    const distToCup = Math.hypot(dx, dy);
+    const angle = distToCup > 0.5 ? Math.atan2(dy, dx) : base.angle;
+    let speed = base.speed;
+    if (base.raw === 'BULL' && distToCup < 44) {
+      speed = Math.max(95, Math.min(base.speed, speedForDistance(distToCup + 14, difficulty)));
+    } else if (base.raw === '25' && distToCup < 95 && distToCup > 25) {
+      speed = Math.max(150, Math.min(base.speed, speedForDistance(distToCup + 26, difficulty)));
+    }
+    const oriented = orientCoordsToWedge(coords, angle, true);
+    return {
+      ...base,
+      angle,
+      speed,
+      powerPct: speedToPowerPct(speed),
+      estDistance: estimateFlatRollDistance(speed, difficulty),
+      boardCoords: oriented ? { nx: oriented.nx, ny: oriented.ny } : base.boardCoords,
+    };
   }
-  return shot;
+
+  // Refine direction & smooth single-ring power using physical Autodarts camera coordinates
+  const oriented = orientCoordsToWedge(coords, base.angle, false);
+  if (!oriented) {
+    return {
+      ...base,
+      estDistance: estimateFlatRollDistance(base.speed, difficulty),
+    };
+  }
+
+  // Intra-wedge angle refinement clamped tightly inside the hit wedge (±8.2° of center)
+  const rawAngle = Math.atan2(oriented.ny, oriented.nx);
+  const delta = wrapAngleDiff(rawAngle, base.angle);
+  const maxOffset = (8.2 * Math.PI) / 180;
+  const refinedAngle = base.angle + Math.max(-maxOffset, Math.min(maxOffset, delta));
+
+  let ring: ShotRing = base.ring;
+  let speed = base.speed;
+  let pinRadius = oriented.r;
+
+  if (base.raw.startsWith('S')) {
+    if (ringOverride === 'INNER' || ringOverride === 'OUTER') {
+      ring = ringOverride;
+    } else {
+      // Exact steel-tip triple-wire center (0.6059) instead of the old biased 0.56 threshold
+      ring = oriented.r >= BOARD_R_TRIPLE_MID ? 'OUTER' : 'INNER';
+    }
+
+    if (ring === 'INNER') {
+      // Smooth continuous stopping distance across Inner Single: ~185px (near bull) -> ~435px (near triple)
+      const t = clamp01((oriented.r - BOARD_R_OBULL) / (BOARD_R_INNER_MAX - BOARD_R_OBULL));
+      const targetDist = 185 + t * (435 - 185);
+      speed = speedForDistance(targetDist, difficulty);
+      pinRadius = BOARD_R_OBULL + t * (BOARD_R_INNER_MAX - BOARD_R_OBULL);
+    } else {
+      // Smooth continuous stopping distance across Outer Single: ~470px (outside triple) -> ~710px (inside double)
+      const t = clamp01((oriented.r - BOARD_R_OUTER_MIN) / (BOARD_R_OUTER_MAX - BOARD_R_OUTER_MIN));
+      const targetDist = 470 + t * (710 - 470);
+      speed = speedForDistance(targetDist, difficulty);
+      pinRadius = BOARD_R_OUTER_MIN + t * (BOARD_R_OUTER_MAX - BOARD_R_OUTER_MIN);
+    }
+  } else if (base.raw.startsWith('T')) {
+    ring = 'TRIPLE';
+    pinRadius = BOARD_R_TRIPLE_MID;
+  } else if (base.raw.startsWith('D')) {
+    ring = 'DOUBLE';
+    pinRadius = 0.965;
+  }
+
+  return {
+    ...base,
+    angle: refinedAngle,
+    speed,
+    ring,
+    powerLabel: getRingLabel(ring),
+    powerPct: speedToPowerPct(speed),
+    estDistance: estimateFlatRollDistance(speed, difficulty),
+    boardCoords: {
+      nx: Math.cos(refinedAngle) * pinRadius,
+      ny: Math.sin(refinedAngle) * pinRadius,
+    },
+  };
 }
 
 export function getAllPlayableDartSegments(): string[] {
