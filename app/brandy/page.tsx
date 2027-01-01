@@ -228,12 +228,18 @@ export default function BrandySpecialPage() {
 
     if (nextState.isFinished && nextState.winnerId) {
       cancelTurnHold();
-      SoundService.play('win');
-      setReactionUrl(GifService.getRandomGifUrl('WINNER'));
       await MatchService.finishMatch(activeMatchId, nextState.winnerId);
       const winner = nextState.players.find(p => p.id === nextState.winnerId);
-      if (winner) {
-        await StatsService.updateRecord('ARCADE_BRANDY', 'FEWEST_DARTS', winner.id, winner.totalDarts, activeMatchId);
+      const wasBroken = winner
+        ? await StatsService.updateRecord('ARCADE_BRANDY', 'FEWEST_DARTS', winner.id, winner.totalDarts, activeMatchId)
+        : false;
+      if (wasBroken && winner) {
+        SoundService.play('record');
+        setReactionUrl(GifService.getRandomGifUrl('RECORD'));
+        setRecordData({ type: 'FEWEST_DARTS', value: winner.totalDarts, name: winner.username });
+      } else {
+        SoundService.play('win');
+        setReactionUrl(GifService.getRandomGifUrl('WINNER'));
       }
     } else if (nextState.turnLocked || nextState.dartsThrown.length >= 3) {
       markTurnComplete();
@@ -628,7 +634,13 @@ export default function BrandySpecialPage() {
 
       <ReactionOverlay url={reactionUrl} onFinished={() => setReactionUrl(null)} />
       {recordData && (
-        <NewRecordModal show={true} type={recordData.type} value={recordData.value} playerName={recordData.name} />
+        <NewRecordModal
+          show={true}
+          type={recordData.type}
+          value={recordData.value}
+          playerName={recordData.name}
+          onClose={() => setRecordData(null)}
+        />
       )}
     </main>
   );

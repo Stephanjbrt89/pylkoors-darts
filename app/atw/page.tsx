@@ -265,7 +265,13 @@ export default function AroundTheWorldPage() {
       })()}
 
       <ReactionOverlay url={reactionUrl} onFinished={() => setReactionUrl(null)} />
-      <NewRecordModal show={!!recordData} type={recordData?.type} value={recordData?.value} playerName={recordData?.name} />
+      <NewRecordModal
+        show={!!recordData}
+        type={recordData?.type}
+        value={recordData?.value}
+        playerName={recordData?.name}
+        onClose={() => setRecordData(null)}
+      />
     </main>
   );
 }

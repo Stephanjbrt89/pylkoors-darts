@@ -315,16 +315,19 @@ export default function Home() {
 
   const getMatchLink = (mode: string) => {
     const links: Record<string, string> = {
+      'X01_301': '/play-test',
       'X01_501': '/play-test',
       'ARCADE_KILLER': '/killer',
       'ARCADE_ATW': '/atw',
       'bat_and_bowl': '/bat-and-bowl',
+      'ARCADE_BAT_AND_BOWL': '/bat-and-bowl',
       'ARCADE_FIGHT': '/fight',
       'ARCADE_HALVEERTJIES': '/halveertjies',
       'ARCADE_GOLF': '/golf',
       'ARCADE_BRANDY': '/brandy',
       'ARCADE_BANK_JOB': '/bank-job',
-      'ARCADE_PUTT_PUTT': '/putt-putt'
+      'ARCADE_PUTT_PUTT': '/putt-putt',
+      'ARCADE_CASTLE_CRUSHERS': '/castle-crushers'
     };
     return links[mode] || '/';
   };
@@ -422,7 +425,7 @@ export default function Home() {
               ))}
             </div>
 
-            {activeMatches.length > 0 && activePlayer && (
+            {activeMatches.length > 0 && (
               <div className="mt-12">
                 <div className="flex items-center justify-between gap-4 mb-6">
                   <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.4em] flex items-center gap-2">
@@ -458,14 +461,16 @@ export default function Home() {
                   )}
                 </div>
                 <div className="flex gap-4 overflow-x-auto pb-4 no-scrollbar">
-                  {activeMatches.map((m) => (
+                  {activeMatches.map((m) => {
+                    const modeLabel = String(m.mode).replace('ARCADE_', '').replace(/_/g, ' ');
+                    return (
                     <div key={m.id} className="relative flex-shrink-0">
                       <Link href={getMatchLink(m.mode)} className="flex bg-slate-900 border-2 border-slate-800 p-4 rounded-2xl items-center gap-4 hover:border-red-600 transition pr-12 shadow-xl">
-                        <div className="w-10 h-10 bg-red-600 rounded-lg flex items-center justify-center font-black italic text-white shadow-md">
-                          {String(m.mode).charAt(7) || <Target className="w-5 h-5" />}
+                        <div className="w-10 h-10 bg-red-600 rounded-lg flex items-center justify-center font-black italic text-white shadow-md uppercase">
+                          {modeLabel.charAt(0) || <Target className="w-5 h-5" />}
                         </div>
                         <p className="text-sm font-bold italic uppercase tracking-tighter">
-                          {String(m.mode).replace('ARCADE_', '').replace(/_/g, ' ')}
+                          {modeLabel}
                         </p>
                       </Link>
                       <button 
@@ -476,7 +481,8 @@ export default function Home() {
                         ✕
                       </button>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

@@ -206,7 +206,8 @@ export default function X01PlayTest() {
     setIsWin(false);
     setIsBustedTurn(false);
     try {
-      const id = await MatchService.createMatch(activePlayersRef.current[0].id);
+      const ids = activePlayersRef.current.map((p) => p.id);
+      const id = await MatchService.createMatch(ids[0], `X01_${selectedTarget}`, ids);
       matchIdRef.current = id;
       setMatchId(id);
     } catch (err) { console.error(err); }
@@ -425,7 +426,13 @@ export default function X01PlayTest() {
       )}
 
       <ReactionOverlay url={reactionUrl} onFinished={() => setReactionUrl(null)} />
-      <NewRecordModal show={!!recordData} type={recordData?.type || 'FEWEST_DARTS'} value={recordData?.value || 0} playerName={recordData?.name || ''} />
+      <NewRecordModal
+        show={!!recordData}
+        type={recordData?.type || 'FEWEST_DARTS'}
+        value={recordData?.value || 0}
+        playerName={recordData?.name || ''}
+        onClose={() => setRecordData(null)}
+      />
 
       {isWin && (
           <div className="fixed inset-0 z-[1000] bg-black/95 flex flex-col items-center justify-center p-6 animate-in zoom-in">

@@ -41,7 +41,6 @@ export async function GET() {
           )
         `)
         .order('created_at', { ascending: false })
-        .limit(12)
     ]);
 
     const activeMatches = matchesRes.status === 'fulfilled' && matchesRes.value.data ? matchesRes.value.data : [];

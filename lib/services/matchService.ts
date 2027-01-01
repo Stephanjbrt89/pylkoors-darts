@@ -4,14 +4,14 @@ import { Dart } from '@/types/schema';
 
 export const MatchService = {
   // 1. Create a new Match in the DB linked to a specific Player
-  async createMatch(playerId: string): Promise<string> {
+  async createMatch(playerId: string, mode = 'X01_501', playerIds?: string[]): Promise<string> {
     try {
       const { data, error } = await supabase
         .from('matches')
         .insert({
           created_by: playerId,
           category: 'X01',
-          mode: 'X01_501',
+          mode,
           status: 'IN_PROGRESS',
           settings: { doubleOut: true }
         })
@@ -23,12 +23,14 @@ export const MatchService = {
         return `local-${crypto.randomUUID()}`;
       }
       
-      // Add the player to the match_players join table
-      const { error: playerError } = await supabase.from('match_players').insert({
+      // Add all participating players to the match_players join table
+      const ids = playerIds && playerIds.length > 0 ? playerIds : [playerId];
+      const playerEntries = ids.map((id, index) => ({
         match_id: data.id,
-        player_id: playerId,
-        player_order: 1
-      });
+        player_id: id,
+        player_order: index + 1
+      }));
+      const { error: playerError } = await supabase.from('match_players').insert(playerEntries);
       if (playerError) {
         console.warn("Match Player Join Warning:", playerError);
       }

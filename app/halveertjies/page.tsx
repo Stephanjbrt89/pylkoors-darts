@@ -748,7 +748,13 @@ export default function HalveertjiesPage() {
       )}
 
       <ReactionOverlay url={reactionUrl} onFinished={() => setReactionUrl(null)} />
-      <NewRecordModal show={!!recordData} type={recordData?.type || 'HIGHEST_SCORE'} value={recordData?.value || 0} playerName={recordData?.name || ''} />
+      <NewRecordModal
+        show={!!recordData}
+        type={recordData?.type || 'HIGHEST_SCORE'}
+        value={recordData?.value || 0}
+        playerName={recordData?.name || ''}
+        onClose={() => setRecordData(null)}
+      />
     </main>
   );
 }

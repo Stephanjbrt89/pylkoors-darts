@@ -14,7 +14,7 @@ import { ArcadeNumpad } from '@/components/ArcadeNumpad';
 import { VisualDartboard } from '@/components/VisualDartboard';
 import { VisitDartsBar } from '@/components/VisitDartsBar';
 import { ReactionOverlay } from '@/components/ReactionOverlay';
-import { NewRecordModal } from '@/components/NewRecordModal';
+import { NewRecordModal, type BrokenRecordEntry } from '@/components/NewRecordModal';
 import { GolfScorecard } from '@/components/GolfScorecard';
 import { AutodartsStatusBadge } from '@/components/AutodartsStatusBadge';
 import { useAutodarts } from '@/lib/hooks/useAutodarts';
@@ -30,7 +30,12 @@ export default function GolfPage() {
   const [selectedSquad, setSelectedSquad] = useState<any[]>([]);
   const [isPadExpanded, setIsPadExpanded] = useState(false);
   const [reactionUrl, setReactionUrl] = useState<string | null>(null);
-  const [recordData, setRecordData] = useState<any>(null);
+  const [recordData, setRecordData] = useState<{
+    type: string;
+    value: number;
+    name: string;
+    extraRecords: BrokenRecordEntry[];
+  } | null>(null);
   const [showStatsOverlay, setShowStatsOverlay] = useState<any | null>(null);
   const [history, setHistory] = useState<GolfState[]>([]);
   const router = useRouter();
@@ -147,10 +152,37 @@ export default function GolfPage() {
     SoundService.play('win');
     setReactionUrl(GifService.getRandomGifUrl('WINNER'));
     await MatchService.finishMatch(mId, winner.id);
+    let lowEntry: { type: 'LOWEST_SCORE'; value: number; name: string } | null = null;
+    let highEntry: { type: 'HIGHEST_SCORE'; value: number; name: string } | null = null;
     for (const p of finalState.players) {
-        // Record both high and low (Low is best)
-        await StatsService.updateRecord(`GOLF_${finalState.totalHoles}`, 'LOWEST_SCORE', p.id, p.totalScore, mId);
-        await StatsService.updateRecord(`GOLF_${finalState.totalHoles}`, 'HIGHEST_SCORE', p.id, p.totalScore, mId);
+      // Record both high and low (Low is best)
+      const brokeLow = await StatsService.updateRecord(`GOLF_${finalState.totalHoles}`, 'LOWEST_SCORE', p.id, p.totalScore, mId);
+      if (brokeLow) {
+        lowEntry = { type: 'LOWEST_SCORE', value: p.totalScore, name: p.username };
+      }
+      const brokeHigh = await StatsService.updateRecord(`GOLF_${finalState.totalHoles}`, 'HIGHEST_SCORE', p.id, p.totalScore, mId);
+      if (brokeHigh) {
+        highEntry = { type: 'HIGHEST_SCORE', value: p.totalScore, name: p.username };
+      }
+    }
+    const primary = lowEntry || highEntry;
+    if (primary) {
+      const extras: BrokenRecordEntry[] = [];
+      if (lowEntry && highEntry) {
+        extras.push({
+          type: highEntry.type,
+          value: highEntry.value,
+          label: `Highest Score (${highEntry.name})`,
+        });
+      }
+      SoundService.play('record');
+      setReactionUrl(GifService.getRandomGifUrl('RECORD'));
+      setRecordData({
+        type: primary.type,
+        value: primary.value,
+        name: primary.name,
+        extraRecords: extras,
+      });
     }
   };
 
@@ -338,7 +370,14 @@ export default function GolfPage() {
       })()}
 
       <ReactionOverlay url={reactionUrl} onFinished={() => setReactionUrl(null)} />
-      <NewRecordModal show={!!recordData} type={recordData?.type} value={recordData?.value} playerName={recordData?.name} />
+      <NewRecordModal
+        show={!!recordData}
+        type={recordData?.type || 'LOWEST_SCORE'}
+        value={recordData?.value || 0}
+        playerName={recordData?.name || ''}
+        extraRecords={recordData?.extraRecords || []}
+        onClose={() => setRecordData(null)}
+      />
     </main>
   );
 }
